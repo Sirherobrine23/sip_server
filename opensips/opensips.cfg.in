@@ -4,12 +4,13 @@ syslog_enabled=no
 udp_workers=4
 tcp_workers=4
 
-# SIP/TLS is the only public signaling socket. UDP/5060 remains Docker-internal
-# for the Asterisk application server path. OpenSIPS 3.6 uses `as` for the
-# per-socket advertised address.
+# SIP/TLS and SIP/UDP are public signaling sockets. OpenSIPS 3.6 uses `as`
+# for the per-socket advertised address; this is also used when building Via
+# and Record-Route headers, so never advertise the wildcard 0.0.0.0 address.
 socket=tls:0.0.0.0:5061 as ${VOIP_SIP_DOMAIN}:5061
-socket=udp:0.0.0.0:5060
+socket=udp:0.0.0.0:5060 as ${VOIP_SIP_DOMAIN}:5060
 alias=tls:${VOIP_SIP_DOMAIN}:5061
+alias=udp:${VOIP_SIP_DOMAIN}:5060
 # Stable module path supplied by the runtime image; it points at the Debian
 # multiarch directory (/usr/lib/aarch64-linux-gnu/... on ARM64).
 mpath="/usr/lib/opensips/modules"
@@ -80,6 +81,12 @@ route {
         exit;
     }
 
+    if ($si == "10.4.0.21") {
+        xlog("L_WARN",
+            "SELF-SIP method=$rm ruri=$ru from=$fu to=$tu "
+            "src=$si:$sp callid=$ci via=[$hdr(Via)] contact=[$hdr(Contact)]\n");
+    }
+    
     if (!pike_check_req()) {
         drop;
     }
