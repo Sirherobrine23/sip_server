@@ -5,6 +5,7 @@ set -euo pipefail
 : "${VOIP_DB_PASS:?}"
 : "${VOIP_DB_NAME:?}"
 : "${VOIP_SIP_DOMAIN:?}"
+: "${VOIP_ASTERISK_IP:?}"
 
 for f in /ssl/fullchain.pem /ssl/privkey.pem /ssl/chain.pem; do
     if [ ! -s "$f" ]; then
@@ -24,7 +25,7 @@ for mod in signaling sl tm rr maxfwd sipmsgops tls_openssl tls_mgm proto_tls db_
     fi
 done
 
-envsubst '${VOIP_DB_USER} ${VOIP_DB_PASS} ${VOIP_DB_NAME} ${VOIP_SIP_DOMAIN}' \
+envsubst '${VOIP_DB_USER} ${VOIP_DB_PASS} ${VOIP_DB_NAME} ${VOIP_SIP_DOMAIN} ${VOIP_ASTERISK_IP}' \
   < /etc/opensips/opensips.cfg.in > "$cfg"
 
 # In OpenSIPS 3.6, -C enables the strict config check but does not take a

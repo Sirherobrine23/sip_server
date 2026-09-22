@@ -1,5 +1,25 @@
-<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>VoIP Admin</title><style>body{font-family:system-ui,sans-serif;max-width:1200px;margin:2rem auto;padding:1rem;background:#0e1117;color:#e6edf3}a{color:#58a6ff}table{width:100%;border-collapse:collapse}th,td{padding:.6rem;border-bottom:1px solid #30363d;text-align:left}button,input{border:1px solid #30363d;background:#21262d;color:#e6edf3;padding:.45rem .65rem;border-radius:6px}.ok{color:#3fb950}.off{color:#8b949e}form{display:inline}</style></head><body>
-<p><a href="/">← Meu VoIP</a></p><h1>Administração VoIP</h1>
-<table><thead><tr><th>Gitea</th><th>Estado</th><th>Números</th><th>Online</th><th>Limite</th><th>Ações</th></tr></thead><tbody>
-{{range .Users}}<tr><td>{{.Username}} (#{{.UserID}})</td><td>{{if and .Active (not .Prohibited)}}<span class="ok">ativo</span>{{else}}<span class="off">bloqueado</span>{{end}}</td><td>{{.NumberCount}}</td><td>{{.Registered}}</td><td><form method="post" action="/admin/limit"><input type="hidden" name="uid" value="{{.UserID}}"><input name="limit" type="number" min="0" max="100" value="{{.Limit}}" style="width:5rem"><button>Salvar</button></form></td><td><form method="post" action="/admin/numbers"><input type="hidden" name="uid" value="{{.UserID}}"><button>+ número</button></form></td></tr>{{end}}
-</tbody></table></body></html>
+<!doctype html>
+<html lang="{{.Lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>VoIP Admin</title>
+<style>
+body{font-family:system-ui,sans-serif;max-width:1200px;margin:2rem auto;padding:1rem;background:#0e1117;color:#e6edf3}a{color:#58a6ff}table{width:100%;border-collapse:collapse}th,td{padding:.6rem;border-bottom:1px solid #30363d;text-align:left}button,input{border:1px solid #30363d;background:#21262d;color:#e6edf3;padding:.45rem .65rem;border-radius:6px}.ok{color:#3fb950}.off{color:#8b949e}form{display:inline}.top{display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap}.language{display:flex;gap:.35rem;align-items:center;color:#8b949e}.language .selected{color:#e6edf3;font-weight:700;text-decoration:none}
+</style>
+</head>
+<body>
+<div class="top">
+  <p><a href="/">{{index .T "back_my_voip"}}</a></p>
+  <div class="language" aria-label="{{index .T "language"}}">
+    <a href="/language?lang=pt-BR&next=/admin" {{if eq .Lang "pt-BR"}}aria-current="page" class="selected"{{end}}>PT-BR</a><span>·</span>
+    <a href="/language?lang=en-US&next=/admin" {{if eq .Lang "en-US"}}aria-current="page" class="selected"{{end}}>EN-US</a>
+  </div>
+</div>
+<h1>{{index .T "admin_title"}}</h1>
+<table><thead><tr><th>{{index .T "gitea"}}</th><th>{{index .T "status"}}</th><th>{{index .T "numbers"}}</th><th>{{index .T "online"}}</th><th>{{index .T "limit"}}</th><th>{{index .T "actions"}}</th></tr></thead><tbody>
+{{$root := .}}
+{{range .Users}}<tr><td>{{.Username}} (#{{.UserID}})</td><td>{{if and .Active (not .Prohibited)}}<span class="ok">{{index $root.T "active"}}</span>{{else}}<span class="off">{{index $root.T "blocked"}}</span>{{end}}</td><td>{{.NumberCount}}</td><td>{{.Registered}}</td><td><form method="post" action="/admin/limit"><input type="hidden" name="uid" value="{{.UserID}}"><input name="limit" type="number" min="0" max="100" value="{{.Limit}}" style="width:5rem"><button>{{index $root.T "save"}}</button></form></td><td><form method="post" action="/admin/numbers"><input type="hidden" name="uid" value="{{.UserID}}"><button>{{index $root.T "add_number"}}</button></form></td></tr>{{end}}
+</tbody></table>
+</body>
+</html>

@@ -1,20 +1,131 @@
-<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>VoIP Lab</title><style>{{template "css"}}</style></head><body>
-<header><div><h1>VoIP Lab</h1><div>{{.Session.Username}} / Gitea UID {{.Session.UserID}}</div></div><nav>{{if .Session.IsAdmin}}<a href="/admin">Admin</a>{{end}}<form method="post" action="/logout"><button>Sair</button></form></nav></header>
+<!doctype html>
+<html lang="{{.Lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>VoIP Lab</title>
+<style>{{template "css"}}</style>
+</head>
+<body>
+<header>
+  <div><h1>VoIP Lab</h1><div>{{.Session.Username}} / Gitea UID {{.Session.UserID}}</div></div>
+  <nav>
+    <div class="language" aria-label="{{index .T "language"}}">
+      <a href="/language?lang=pt-BR&next=/" {{if eq .Lang "pt-BR"}}aria-current="page" class="selected"{{end}}>PT-BR</a>
+      <span>·</span>
+      <a href="/language?lang=en-US&next=/" {{if eq .Lang "en-US"}}aria-current="page" class="selected"{{end}}>EN-US</a>
+    </div>
+    {{if .Session.IsAdmin}}<a href="/admin">{{index .T "admin"}}</a>{{end}}
+    <form method="post" action="/logout"><button>{{index .T "logout"}}</button></form>
+  </nav>
+</header>
+
+{{$root := .}}
 {{if .Message}}<div class="card warn">{{.Message}}</div>{{end}}
-<div class="card"><strong>Números:</strong> {{len .Numbers}} / {{.Limit}} {{if lt (len .Numbers) .Limit}}<form method="post" action="/numbers"><button>+ Criar número</button></form>{{end}}</div>
-<table><thead><tr><th>Slot</th><th>Número</th><th>Estado</th><th>Registro</th><th>User-Agent / contato</th><th>Ações</th></tr></thead><tbody>
-{{range .Numbers}}<tr><td>{{printf "%02d" .Slot}}</td><td><code>{{.Number}}</code></td><td>{{if .Enabled}}<span class="ok">ativo</span>{{else}}<span class="off">desativado</span>{{end}}</td><td>{{if .Registered}}<span class="ok">online</span>{{else}}<span class="off">offline</span>{{end}}<br><small>{{.LastModified}}</small></td><td>{{.UserAgent}}<br><small><code>{{.Contact}}</code></small></td><td><div class="actions"><form method="post" action="/numbers/{{.ID}}/reset"><button>Reset segredo</button></form><form method="post" action="/numbers/{{.ID}}/toggle"><button>{{if .Enabled}}Desativar{{else}}Ativar{{end}}</button></form><form method="post" action="/numbers/{{.ID}}/delete"><button class="danger">Excluir</button></form></div></td></tr>{{else}}<tr><td colspan="6">Nenhum número provisionado.</td></tr>{{end}}
-</tbody></table>
-</body></html>
-{{define "css"}}:root { color-scheme: dark; font-family: system-ui, sans-serif; background: #0e1117; color: #e6edf3; }
-body { max-width: 1100px; margin: 0 auto; padding: 2rem; }
-a { color: #58a6ff; } header { display:flex; justify-content:space-between; align-items:center; gap:1rem; margin-bottom:2rem; }
-nav { display:flex; gap:1rem; align-items:center; } table { width:100%; border-collapse:collapse; }
+
+<div class="card summary">
+  <div><strong>{{index .T "my_numbers"}}:</strong> {{len .Numbers}} / {{.Limit}}</div>
+  {{if lt (len .Numbers) .Limit}}<form method="post" action="/numbers"><button>{{index .T "create_number"}}</button></form>{{end}}
+</div>
+
+<h2>{{index .T "my_phones"}}</h2>
+<table>
+<thead><tr><th>{{index .T "slot"}}</th><th>{{index .T "number"}}</th><th>{{index .T "status"}}</th><th>{{index .T "registration"}}</th><th>{{index .T "user_agent_contact"}}</th><th>{{index .T "actions"}}</th></tr></thead>
+<tbody>
+{{range .Numbers}}
+<tr>
+  <td>{{printf "%02d" .Slot}}</td>
+  <td><code>{{.Number}}</code></td>
+  <td>{{if .Enabled}}<span class="ok">{{index $root.T "active"}}</span>{{else}}<span class="off">{{index $root.T "disabled"}}</span>{{end}}</td>
+  <td>{{if .Registered}}<span class="ok">{{index $root.T "online"}}</span>{{else}}<span class="off">{{index $root.T "offline"}}</span>{{end}}<br><small>{{.LastModified}}</small></td>
+  <td>{{.UserAgent}}<br><small><code>{{.Contact}}</code></small></td>
+  <td>
+    <div class="actions">
+      {{if and .Enabled .Registered}}<form method="post" action="/numbers/{{.ID}}/call-test"><button class="call">{{index $root.T "test_phone"}}</button></form>{{end}}
+      <form method="post" action="/numbers/{{.ID}}/reset"><button>{{index $root.T "reset_secret"}}</button></form>
+      <form method="post" action="/numbers/{{.ID}}/toggle"><button>{{if .Enabled}}{{index $root.T "deactivate"}}{{else}}{{index $root.T "activate"}}{{end}}</button></form>
+      <form method="post" action="/numbers/{{.ID}}/delete"><button class="danger">{{index $root.T "delete"}}</button></form>
+    </div>
+  </td>
+</tr>
+{{else}}<tr><td colspan="6">{{index .T "no_numbers"}}</td></tr>{{end}}
+</tbody>
+</table>
+
+<h2>{{index .T "directory_title"}}</h2>
+<div class="card">
+  <p class="muted">{{index .T "directory_help"}}</p>
+  {{if not .HasOnlineSource}}<p class="warn"><strong>{{index .T "need_online_source"}}</strong></p>{{end}}
+</div>
+
+{{range .Directory}}
+<section class="directory-user">
+  <h3>{{.Username}} <small>#{{.UserID}}</small></h3>
+  <table>
+    <thead><tr><th>{{index $root.T "number"}}</th><th>{{index $root.T "status"}}</th><th>{{index $root.T "source"}}</th><th></th></tr></thead>
+    <tbody>
+    {{range .Phones}}
+      <tr>
+        <td><code>{{.Number}}</code></td>
+        <td>{{if .Registered}}<span class="ok">{{index $root.T "online"}}</span>{{else}}<span class="off">{{index $root.T "offline"}}</span>{{end}}</td>
+        <td>
+          {{if and $root.HasOnlineSource .Registered}}
+          <form class="call-form" method="post" action="/calls">
+            <input type="hidden" name="target" value="{{.Number}}">
+            <select name="source_id" aria-label="{{index $root.T "source_phone"}}">
+              {{range $root.Numbers}}{{if and .Enabled .Registered}}<option value="{{.ID}}">{{.Number}}</option>{{end}}{{end}}
+            </select>
+            <button class="call">{{index $root.T "call"}}</button>
+          </form>
+          {{else}}
+            <span class="off">—</span>
+          {{end}}
+        </td>
+        <td></td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+</section>
+{{else}}
+<div class="card">{{index .T "no_directory"}}</div>
+{{end}}
+
+</body>
+</html>
+
+{{define "css"}}
+:root { color-scheme: dark; font-family: system-ui, sans-serif; background: #0e1117; color: #e6edf3; }
+body { max-width: 1180px; margin: 0 auto; padding: 2rem; }
+a { color: #58a6ff; }
+header { display:flex; justify-content:space-between; align-items:center; gap:1rem; margin-bottom:2rem; }
+nav { display:flex; gap:1rem; align-items:center; flex-wrap:wrap; }
+.language { display:flex; gap:.35rem; align-items:center; color:#8b949e; }
+.language .selected { color:#e6edf3; font-weight:700; text-decoration:none; }
+h2 { margin-top:2rem; }
+h3 { margin-bottom:.4rem; }
+h3 small,.muted { color:#8b949e; font-weight:normal; }
+table { width:100%; border-collapse:collapse; }
 th,td { padding:.65rem; border-bottom:1px solid #30363d; text-align:left; vertical-align:middle; }
-button,.button,input { border:1px solid #30363d; background:#21262d; color:#e6edf3; padding:.55rem .8rem; border-radius:6px; }
-button:hover,.button:hover { background:#30363d; cursor:pointer; } .danger { border-color:#f85149; }
-.ok { color:#3fb950; } .off { color:#8b949e; } .warn { color:#d29922; }
+button,.button,input,select { border:1px solid #30363d; background:#21262d; color:#e6edf3; padding:.55rem .8rem; border-radius:6px; }
+button:hover,.button:hover { background:#30363d; cursor:pointer; }
+button:disabled { opacity:.45; cursor:not-allowed; }
+.call { border-color:#238636; }
+.danger { border-color:#f85149; }
+.ok { color:#3fb950; }
+.off { color:#8b949e; }
+.warn { color:#d29922; }
 .card { border:1px solid #30363d; padding:1rem; border-radius:8px; margin:1rem 0; background:#161b22; }
-.actions { display:flex; flex-wrap:wrap; gap:.4rem; } form { display:inline; } code { overflow-wrap:anywhere; }
+.summary { display:flex; justify-content:space-between; align-items:center; gap:1rem; }
+.actions { display:flex; flex-wrap:wrap; gap:.4rem; }
+.call-form { display:flex; flex-wrap:wrap; gap:.45rem; align-items:center; }
+.directory-user { border:1px solid #30363d; border-radius:8px; padding:.85rem 1rem; margin:.8rem 0; background:#161b22; }
+form { display:inline; }
+code { overflow-wrap:anywhere; }
 .secret { font-size:1.05rem; user-select:all; background:#0d1117; padding:.8rem; display:block; border-radius:6px; }
+@media (max-width: 760px) {
+  body { padding:1rem; }
+  header,.summary { align-items:flex-start; flex-direction:column; }
+  table { display:block; overflow-x:auto; }
+}
 {{end}}

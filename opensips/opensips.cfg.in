@@ -127,27 +127,34 @@ route {
             exit;
         }
 
-        if (!proxy_authorize("${VOIP_SIP_DOMAIN}", "subscriber")) {
-            proxy_challenge("${VOIP_SIP_DOMAIN}", "auth");
-            exit;
-        }
+        # Asterisk is an internal application server on a fixed Docker address.
+        # It is allowed to originate click-to-call legs without SIP Digest. No
+        # host port exposes Asterisk itself, and only this source IP is trusted.
+        if ($si == "${VOIP_ASTERISK_IP}") {
+            $avp(media_app) = 2;
+        } else {
+            if (!proxy_authorize("${VOIP_SIP_DOMAIN}", "subscriber")) {
+                proxy_challenge("${VOIP_SIP_DOMAIN}", "auth");
+                exit;
+            }
 
-        if ($fU != $au) {
-            send_reply(403, "Caller identity mismatch");
-            exit;
-        }
-        consume_credentials();
+            if ($fU != $au) {
+                send_reply(403, "Caller identity mismatch");
+                exit;
+            }
+            consume_credentials();
 
-        if (!rl_check("invite_user_$au", 5, "TAILDROP")) {
-            send_reply(503, "Account rate limit");
-            exit;
+            if (!rl_check("invite_user_$au", 5, "TAILDROP")) {
+                send_reply(503, "Account rate limit");
+                exit;
+            }
         }
 
         record_route();
     }
 
-    # Internal application-service test extensions.
-    if ($rU =~ "^60[0-9]$") {
+    # Internal application-service test extensions, only from public clients.
+    if ($rU =~ "^60[0-9]$" && $si != "${VOIP_ASTERISK_IP}") {
         $avp(media_app) = 1;
         $du = "sip:asterisk:5060";
         if (has_body("application/sdp"))
@@ -166,8 +173,12 @@ route {
         exit;
     }
 
-    if (has_body("application/sdp"))
-        rtpengine_manage("replace-origin replace-session-connection direction=external direction=external");
+    if (has_body("application/sdp")) {
+        if ($avp(media_app) == 2)
+            rtpengine_manage("replace-origin replace-session-connection direction=internal direction=external");
+        else
+            rtpengine_manage("replace-origin replace-session-connection direction=external direction=external");
+    }
 
     route(RELAY);
 }
@@ -212,6 +223,8 @@ onreply_route[MEDIA_REPLY] {
     if (has_body("application/sdp")) {
         if ($avp(media_app) == 1)
             rtpengine_manage("replace-origin replace-session-connection direction=internal direction=external");
+        else if ($avp(media_app) == 2)
+            rtpengine_manage("replace-origin replace-session-connection direction=external direction=internal");
         else
             rtpengine_manage("replace-origin replace-session-connection direction=external direction=external");
     }

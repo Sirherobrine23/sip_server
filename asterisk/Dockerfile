@@ -17,9 +17,11 @@ RUN curl -fsSLO "https://downloads.asterisk.org/pub/telephony/asterisk/releases/
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates libedit2 libjansson4 libsqlite3-0 libssl3 libxml2 libuuid1 \
-      libncurses6 libnewt0.52 libcurl4 libspeexdsp1 libsrtp2-1 \
+      libncurses6 libnewt0.52 libcurl4 libspeexdsp1 libsrtp2-1 gettext-base \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/ /
 COPY etc/ /etc/asterisk/
-RUN mkdir -p /var/{lib,log,spool}/asterisk /run/asterisk
-CMD ["asterisk", "-f", "-U", "root", "-G", "root", "-vvv"]
+COPY entrypoint.sh /usr/local/bin/voip-asterisk-entrypoint
+RUN mkdir -p /var/{lib,log,spool}/asterisk /run/asterisk \
+    && chmod 0755 /usr/local/bin/voip-asterisk-entrypoint
+ENTRYPOINT ["/usr/local/bin/voip-asterisk-entrypoint"]

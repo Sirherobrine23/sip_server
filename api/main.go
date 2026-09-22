@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"crypto/md5"
 	"crypto/rand"
@@ -40,6 +41,10 @@ type config struct {
 	DefaultUserLimit  int
 	SyncInterval      time.Duration
 	AdminIDs          map[int64]bool
+	AsteriskAMIAddr   string
+	AsteriskAMIUser   string
+	AsteriskAMIPass   string
+	OpenSIPSInternal  string
 }
 
 type app struct {
@@ -66,11 +71,26 @@ type numberRow struct {
 	LastModified string
 }
 
+type directoryPhone struct {
+	Number     string
+	Registered bool
+}
+
+type directoryUser struct {
+	UserID   int64
+	Username string
+	Phones   []directoryPhone
+}
+
 type homeData struct {
-	Session session
-	Numbers []numberRow
-	Limit   int
-	Message string
+	Session         session
+	Lang            string
+	T               map[string]string
+	Numbers         []numberRow
+	Directory       []directoryUser
+	Limit           int
+	HasOnlineSource bool
+	Message         string
 }
 
 type adminUser struct {
@@ -85,11 +105,15 @@ type adminUser struct {
 
 type adminData struct {
 	Session session
+	Lang    string
+	T       map[string]string
 	Users   []adminUser
 }
 
 type secretData struct {
 	Session session
+	Lang    string
+	T       map[string]string
 	Number  string
 	Secret  string
 	SIPURI  string
@@ -107,6 +131,169 @@ type giteaAPIUser struct {
 	UserName string `json:"username"`
 	Active   bool   `json:"active"`
 	IsAdmin  bool   `json:"is_admin"`
+}
+
+var translations = map[string]map[string]string{
+	"pt-BR": {
+		"admin":                  "Admin",
+		"logout":                 "Sair",
+		"language":               "Idioma",
+		"my_numbers":             "Meus números",
+		"create_number":          "+ Criar número",
+		"my_phones":              "Meus telefones",
+		"slot":                   "Slot",
+		"number":                 "Número",
+		"status":                 "Estado",
+		"registration":           "Registro",
+		"user_agent_contact":     "User-Agent / contato",
+		"actions":                "Ações",
+		"active":                 "ativo",
+		"disabled":               "desativado",
+		"online":                 "online",
+		"offline":                "offline",
+		"test_phone":             "☎ Testar telefone",
+		"reset_secret":           "Reset segredo",
+		"deactivate":             "Desativar",
+		"activate":               "Ativar",
+		"delete":                 "Excluir",
+		"no_numbers":             "Nenhum número provisionado.",
+		"directory_title":        "Lista de telefones dos usuários",
+		"directory_help":         "Clique em Ligar: primeiro o servidor chama um dos seus telefones online; quando você atender, ele chama o número de destino.",
+		"need_online_source":     "Você precisa ter pelo menos um telefone online para usar click-to-call.",
+		"source":                 "Origem",
+		"source_phone":           "Telefone de origem",
+		"call":                   "☎ Ligar",
+		"no_directory":           "Nenhum telefone disponível no diretório.",
+		"back_my_voip":           "← Meu VoIP",
+		"admin_title":            "Administração VoIP",
+		"gitea":                  "Gitea",
+		"numbers":                "Números",
+		"limit":                  "Limite",
+		"blocked":                "bloqueado",
+		"save":                   "Salvar",
+		"add_number":             "+ número",
+		"sip_credential_created": "Credencial SIP criada",
+		"save_secret_now":        "Guarde o segredo agora.",
+		"secret_notice":          "Ele não é armazenado em texto puro e não poderá ser exibido novamente; somente resetado.",
+		"number_user":            "Número / usuário",
+		"uri":                    "URI",
+		"server":                 "Servidor",
+		"secret":                 "Segredo",
+		"back_numbers":           "Voltar aos números",
+		"call_limit":             "limite de 5 chamadas por minuto atingido",
+		"source_not_found":       "número de origem não encontrado",
+		"source_disabled":        "número de origem está desativado",
+		"source_offline":         "número de origem está offline",
+		"target_not_found":       "telefone de destino não encontrado",
+		"target_offline":         "telefone de destino está offline",
+		"same_number":            "origem e destino são o mesmo número",
+		"calling_test_prefix":    "Chamando ",
+		"calling_test_suffix":    "; atenda para iniciar o teste de eco.",
+		"calling_prefix":         "Chamando seu telefone ",
+		"calling_middle":         "; ao atender, o servidor ligará para ",
+		"calling_suffix":         ".",
+	},
+	"en-US": {
+		"admin":                  "Admin",
+		"logout":                 "Sign out",
+		"language":               "Language",
+		"my_numbers":             "My numbers",
+		"create_number":          "+ Create number",
+		"my_phones":              "My phones",
+		"slot":                   "Slot",
+		"number":                 "Number",
+		"status":                 "Status",
+		"registration":           "Registration",
+		"user_agent_contact":     "User-Agent / contact",
+		"actions":                "Actions",
+		"active":                 "active",
+		"disabled":               "disabled",
+		"online":                 "online",
+		"offline":                "offline",
+		"test_phone":             "☎ Test phone",
+		"reset_secret":           "Reset secret",
+		"deactivate":             "Disable",
+		"activate":               "Enable",
+		"delete":                 "Delete",
+		"no_numbers":             "No numbers provisioned.",
+		"directory_title":        "User phone directory",
+		"directory_help":         "Click Call: the server first calls one of your online phones; after you answer, it calls the destination number.",
+		"need_online_source":     "You need at least one online phone to use click-to-call.",
+		"source":                 "Source",
+		"source_phone":           "Source phone",
+		"call":                   "☎ Call",
+		"no_directory":           "No phones available in the directory.",
+		"back_my_voip":           "← My VoIP",
+		"admin_title":            "VoIP Administration",
+		"gitea":                  "Gitea",
+		"numbers":                "Numbers",
+		"limit":                  "Limit",
+		"blocked":                "blocked",
+		"save":                   "Save",
+		"add_number":             "+ number",
+		"sip_credential_created": "SIP credential created",
+		"save_secret_now":        "Save the secret now.",
+		"secret_notice":          "It is not stored in plaintext and cannot be displayed again; it can only be reset.",
+		"number_user":            "Number / username",
+		"uri":                    "URI",
+		"server":                 "Server",
+		"secret":                 "Secret",
+		"back_numbers":           "Back to numbers",
+		"call_limit":             "limit of 5 calls per minute reached",
+		"source_not_found":       "source number not found",
+		"source_disabled":        "source number is disabled",
+		"source_offline":         "source number is offline",
+		"target_not_found":       "destination phone not found",
+		"target_offline":         "destination phone is offline",
+		"same_number":            "source and destination are the same number",
+		"calling_test_prefix":    "Calling ",
+		"calling_test_suffix":    "; answer to start the echo test.",
+		"calling_prefix":         "Calling your phone ",
+		"calling_middle":         "; after you answer, the server will call ",
+		"calling_suffix":         ".",
+	},
+}
+
+func normalizeLanguage(value string) string {
+	value = strings.ToLower(strings.TrimSpace(value))
+	switch {
+	case value == "en-us", value == "en", strings.HasPrefix(value, "en-"):
+		return "en-US"
+	case value == "pt-br", value == "pt", strings.HasPrefix(value, "pt-"):
+		return "pt-BR"
+	default:
+		return ""
+	}
+}
+
+func requestLanguage(r *http.Request) string {
+	if c, err := r.Cookie("voip_lang"); err == nil {
+		if lang := normalizeLanguage(c.Value); lang != "" {
+			return lang
+		}
+	}
+	for _, item := range strings.Split(r.Header.Get("Accept-Language"), ",") {
+		if lang := normalizeLanguage(strings.SplitN(item, ";", 2)[0]); lang != "" {
+			return lang
+		}
+	}
+	return "pt-BR"
+}
+
+func textFor(r *http.Request) (string, map[string]string) {
+	lang := requestLanguage(r)
+	return lang, translations[lang]
+}
+
+func localRedirectTarget(raw string) string {
+	if raw == "" || !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") {
+		return "/"
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.IsAbs() || u.Host != "" {
+		return "/"
+	}
+	return raw
 }
 
 func getenv(key, def string) string {
@@ -151,6 +338,10 @@ func loadConfig() (config, error) {
 		DefaultUserLimit:  defLimit,
 		SyncInterval:      syncInterval,
 		AdminIDs:          admins,
+		AsteriskAMIAddr:   getenv("VOIP_ASTERISK_AMI_ADDR", "asterisk:5038"),
+		AsteriskAMIUser:   getenv("VOIP_ASTERISK_AMI_USER", ""),
+		AsteriskAMIPass:   getenv("VOIP_ASTERISK_AMI_PASS", ""),
+		OpenSIPSInternal:  getenv("VOIP_OPENSIPS_INTERNAL_ADDR", "10.4.0.21:5060"),
 	}
 	for name, value := range map[string]string{
 		"VOIP_WEB_BASE_URL":              c.WebBaseURL,
@@ -161,9 +352,23 @@ func loadConfig() (config, error) {
 		"VOIP_DATABASE_URL":              c.VoIPDatabaseURL,
 		"GITEA_DATABASE_URL":             c.GiteaDatabaseURL,
 		"VOIP_SIP_DOMAIN":                c.SIPDomain,
+		"VOIP_ASTERISK_AMI_USER":         c.AsteriskAMIUser,
+		"VOIP_ASTERISK_AMI_PASS":         c.AsteriskAMIPass,
 	} {
 		if value == "" || strings.Contains(value, "CHANGE_ME") {
 			return config{}, fmt.Errorf("%s is not configured", name)
+		}
+	}
+	if _, _, err := net.SplitHostPort(c.AsteriskAMIAddr); err != nil {
+		return config{}, fmt.Errorf("invalid VOIP_ASTERISK_AMI_ADDR: %w", err)
+	}
+	for name, value := range map[string]string{
+		"VOIP_ASTERISK_AMI_USER":      c.AsteriskAMIUser,
+		"VOIP_ASTERISK_AMI_PASS":      c.AsteriskAMIPass,
+		"VOIP_OPENSIPS_INTERNAL_ADDR": c.OpenSIPSInternal,
+	} {
+		if strings.ContainsAny(value, "\r\n\t ") {
+			return config{}, fmt.Errorf("invalid whitespace in %s", name)
 		}
 	}
 	return c, nil
@@ -388,6 +593,19 @@ func (a *app) oauthCallback(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
+func (a *app) language(w http.ResponseWriter, r *http.Request) {
+	lang := normalizeLanguage(r.URL.Query().Get("lang"))
+	if lang == "" {
+		http.Error(w, "unsupported language", http.StatusBadRequest)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name: "voip_lang", Value: lang, Path: "/", MaxAge: 365 * 86400,
+		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
+	})
+	http.Redirect(w, r, localRedirectTarget(r.URL.Query().Get("next")), http.StatusSeeOther)
+}
+
 func (a *app) logout(w http.ResponseWriter, r *http.Request, s session) {
 	if c, err := r.Cookie("voip_session"); err == nil {
 		_, _ = a.voip.Exec(r.Context(), `DELETE FROM web_sessions WHERE token_hash=$1`, tokenHash(c.Value))
@@ -429,13 +647,292 @@ func (a *app) listNumbers(ctx context.Context, uid int64) ([]numberRow, error) {
 	return out, rows.Err()
 }
 
+func (a *app) listDirectory(ctx context.Context) ([]directoryUser, error) {
+	rows, err := a.voip.Query(ctx, `
+		SELECT u.gitea_user_id,u.username,n.number,
+		       EXISTS(SELECT 1 FROM location l WHERE l.username=n.number AND l.domain=$1 AND l.expires > extract(epoch from now())::int)
+		FROM gitea_users u
+		JOIN voip_numbers n USING(gitea_user_id)
+		WHERE u.active AND NOT u.prohibit_login AND n.enabled
+		ORDER BY lower(u.username),u.gitea_user_id,n.slot`, a.cfg.SIPDomain)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []directoryUser
+	var current *directoryUser
+	for rows.Next() {
+		var uid int64
+		var username, number string
+		var registered bool
+		if err := rows.Scan(&uid, &username, &number, &registered); err != nil {
+			return nil, err
+		}
+		if current == nil || current.UserID != uid {
+			out = append(out, directoryUser{UserID: uid, Username: username})
+			current = &out[len(out)-1]
+		}
+		current.Phones = append(current.Phones, directoryPhone{Number: number, Registered: registered})
+	}
+	return out, rows.Err()
+}
+
+func readAMIMessage(br *bufio.Reader) (map[string]string, error) {
+	msg := map[string]string{}
+	for {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			return nil, err
+		}
+		line = strings.TrimRight(line, "\r\n")
+		if line == "" {
+			if len(msg) != 0 {
+				return msg, nil
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "Asterisk Call Manager/") {
+			continue
+		}
+		if i := strings.IndexByte(line, ':'); i > 0 {
+			msg[strings.ToLower(strings.TrimSpace(line[:i]))] = strings.TrimSpace(line[i+1:])
+		}
+	}
+}
+
+func writeAMIAction(w io.Writer, fields [][2]string) error {
+	for _, field := range fields {
+		if strings.ContainsAny(field[0], "\r\n") || strings.ContainsAny(field[1], "\r\n") {
+			return errors.New("invalid AMI field")
+		}
+		if _, err := fmt.Fprintf(w, "%s: %s\r\n", field[0], field[1]); err != nil {
+			return err
+		}
+	}
+	_, err := io.WriteString(w, "\r\n")
+	return err
+}
+
+func (a *app) amiAction(ctx context.Context, action [][2]string) error {
+	d := net.Dialer{Timeout: 3 * time.Second}
+	conn, err := d.DialContext(ctx, "tcp", a.cfg.AsteriskAMIAddr)
+	if err != nil {
+		return fmt.Errorf("Asterisk AMI unavailable: %w", err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(6 * time.Second))
+	br := bufio.NewReader(conn)
+	banner, err := br.ReadString('\n')
+	if err != nil || !strings.HasPrefix(banner, "Asterisk Call Manager/") {
+		return errors.New("invalid Asterisk AMI banner")
+	}
+	if err := writeAMIAction(conn, [][2]string{
+		{"Action", "Login"},
+		{"Username", a.cfg.AsteriskAMIUser},
+		{"Secret", a.cfg.AsteriskAMIPass},
+		{"Events", "off"},
+	}); err != nil {
+		return err
+	}
+	resp, err := readAMIMessage(br)
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(resp["response"], "Success") {
+		return fmt.Errorf("Asterisk AMI login rejected: %s", resp["message"])
+	}
+	if err := writeAMIAction(conn, action); err != nil {
+		return err
+	}
+	resp, err = readAMIMessage(br)
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(resp["response"], "Success") {
+		return fmt.Errorf("Asterisk originate rejected: %s", resp["message"])
+	}
+	return nil
+}
+
+func (a *app) originateTestCall(ctx context.Context, number string) error {
+	return a.amiAction(ctx, [][2]string{
+		{"Action", "Originate"},
+		{"ActionID", "web-test-" + strconv.FormatInt(time.Now().UnixNano(), 10)},
+		{"Channel", fmt.Sprintf("PJSIP/opensips/sip:%s@%s", number, a.cfg.OpenSIPSInternal)},
+		{"Application", "Echo"},
+		{"CallerID", `"VoIP Test" <600>`},
+		{"Timeout", "30000"},
+		{"Async", "true"},
+		{"Codecs", "alaw,ulaw"},
+	})
+}
+
+func (a *app) originateClickCall(ctx context.Context, source, target string) error {
+	return a.amiAction(ctx, [][2]string{
+		{"Action", "Originate"},
+		{"ActionID", "web-call-" + strconv.FormatInt(time.Now().UnixNano(), 10)},
+		{"Channel", fmt.Sprintf("PJSIP/opensips/sip:%s@%s", source, a.cfg.OpenSIPSInternal)},
+		{"Context", "click-to-call"},
+		{"Exten", target},
+		{"Priority", "1"},
+		{"CallerID", fmt.Sprintf(`"Chamar %s" <%s>`, target, target)},
+		{"Variable", "CLICK_SOURCE=" + source},
+		{"Variable", "CLICK_TARGET=" + target},
+		{"Timeout", "30000"},
+		{"Async", "true"},
+		{"Codecs", "alaw,ulaw"},
+	})
+}
+
+func (a *app) checkCallRate(ctx context.Context, uid int64) error {
+	var recent int
+	if err := a.voip.QueryRow(ctx, `
+		SELECT count(*) FROM audit_log
+		WHERE actor_gitea_user_id=$1 AND action IN ('call.test','call.originate')
+		  AND created_at > now()-interval '1 minute'`, uid).Scan(&recent); err != nil {
+		return err
+	}
+	if recent >= 5 {
+		return errors.New("call rate limit")
+	}
+	return nil
+}
+
+func (a *app) ownedCallableNumber(ctx context.Context, s session, id int64) (string, error) {
+	var number string
+	var enabled, registered bool
+	err := a.voip.QueryRow(ctx, `
+		SELECT n.number,n.enabled,
+		       EXISTS(SELECT 1 FROM location l WHERE l.username=n.number AND l.domain=$3 AND l.expires > extract(epoch from now())::int)
+		FROM voip_numbers n WHERE n.id=$1 AND n.gitea_user_id=$2`, id, s.UserID, a.cfg.SIPDomain).Scan(&number, &enabled, &registered)
+	if err != nil {
+		return "", errors.New("source not found")
+	}
+	if !enabled {
+		return "", errors.New("source disabled")
+	}
+	if !registered {
+		return "", errors.New("source offline")
+	}
+	return number, nil
+}
+
+func (a *app) callableTarget(ctx context.Context, target string) error {
+	var registered bool
+	err := a.voip.QueryRow(ctx, `
+		SELECT EXISTS(SELECT 1 FROM location l WHERE l.username=n.number AND l.domain=$2 AND l.expires > extract(epoch from now())::int)
+		FROM voip_numbers n JOIN gitea_users u USING(gitea_user_id)
+		WHERE n.number=$1 AND n.enabled AND u.active AND NOT u.prohibit_login`, target, a.cfg.SIPDomain).Scan(&registered)
+	if err != nil {
+		return errors.New("target not found")
+	}
+	if !registered {
+		return errors.New("target offline")
+	}
+	return nil
+}
+
+func localizedCallError(r *http.Request, err error) string {
+	_, t := textFor(r)
+	switch err.Error() {
+	case "call rate limit":
+		return t["call_limit"]
+	case "source not found":
+		return t["source_not_found"]
+	case "source disabled":
+		return t["source_disabled"]
+	case "source offline":
+		return t["source_offline"]
+	case "target not found":
+		return t["target_not_found"]
+	case "target offline":
+		return t["target_offline"]
+	case "same number":
+		return t["same_number"]
+	default:
+		return err.Error()
+	}
+}
+
+func (a *app) callTest(w http.ResponseWriter, r *http.Request, s session) {
+	id, err := parseID(r)
+	if err != nil {
+		http.Error(w, "bad id", 400)
+		return
+	}
+	number, err := a.ownedCallableNumber(r.Context(), s, id)
+	if err == nil {
+		err = a.checkCallRate(r.Context(), s.UserID)
+	}
+	if err == nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+		defer cancel()
+		err = a.originateTestCall(ctx, number)
+	}
+	if err != nil {
+		http.Redirect(w, r, "/?message="+url.QueryEscape(localizedCallError(r, err)), http.StatusSeeOther)
+		return
+	}
+	a.audit(r.Context(), s.UserID, "call.test", number, s.UserID, r, nil)
+	_, t := textFor(r)
+	http.Redirect(w, r, "/?message="+url.QueryEscape(t["calling_test_prefix"]+number+t["calling_test_suffix"]), http.StatusSeeOther)
+}
+
+func (a *app) callNumber(w http.ResponseWriter, r *http.Request, s session) {
+	sourceID, err := strconv.ParseInt(r.FormValue("source_id"), 10, 64)
+	if err != nil {
+		http.Error(w, "bad source", 400)
+		return
+	}
+	target := strings.TrimSpace(r.FormValue("target"))
+	source, err := a.ownedCallableNumber(r.Context(), s, sourceID)
+	if err == nil && source == target {
+		err = errors.New("same number")
+	}
+	if err == nil {
+		err = a.callableTarget(r.Context(), target)
+	}
+	if err == nil {
+		err = a.checkCallRate(r.Context(), s.UserID)
+	}
+	if err == nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+		defer cancel()
+		err = a.originateClickCall(ctx, source, target)
+	}
+	if err != nil {
+		http.Redirect(w, r, "/?message="+url.QueryEscape(localizedCallError(r, err)), http.StatusSeeOther)
+		return
+	}
+	a.audit(r.Context(), s.UserID, "call.originate", target, s.UserID, r, map[string]any{"source": source, "target": target})
+	_, t := textFor(r)
+	http.Redirect(w, r, "/?message="+url.QueryEscape(t["calling_prefix"]+source+t["calling_middle"]+target+t["calling_suffix"]), http.StatusSeeOther)
+}
+
 func (a *app) home(w http.ResponseWriter, r *http.Request, s session) {
 	numbers, err := a.listNumbers(r.Context(), s.UserID)
 	if err != nil {
 		http.Error(w, "database error", 500)
 		return
 	}
-	_ = a.templates.ExecuteTemplate(w, "home.html", homeData{Session: s, Numbers: numbers, Limit: a.userLimit(r.Context(), s.UserID), Message: r.URL.Query().Get("message")})
+	directory, err := a.listDirectory(r.Context())
+	if err != nil {
+		http.Error(w, "database error", 500)
+		return
+	}
+	hasOnlineSource := false
+	for _, n := range numbers {
+		if n.Enabled && n.Registered {
+			hasOnlineSource = true
+			break
+		}
+	}
+	lang, t := textFor(r)
+	_ = a.templates.ExecuteTemplate(w, "home.html", homeData{
+		Session: s, Lang: lang, T: t, Numbers: numbers, Directory: directory,
+		Limit: a.userLimit(r.Context(), s.UserID), HasOnlineSource: hasOnlineSource,
+		Message: r.URL.Query().Get("message"),
+	})
 }
 
 func firstFreeSlot(ctx context.Context, db *pgxpool.Pool, uid int64) (int, error) {
@@ -517,7 +1014,8 @@ func (a *app) createNumber(w http.ResponseWriter, r *http.Request, s session) {
 		http.Redirect(w, r, "/?message="+url.QueryEscape(err.Error()), http.StatusSeeOther)
 		return
 	}
-	_ = a.templates.ExecuteTemplate(w, "secret.html", secretData{Session: s, Number: number, Secret: secret, SIPURI: "sip:" + number + "@" + a.cfg.SIPDomain, Domain: a.cfg.SIPDomain})
+	lang, t := textFor(r)
+	_ = a.templates.ExecuteTemplate(w, "secret.html", secretData{Session: s, Lang: lang, T: t, Number: number, Secret: secret, SIPURI: "sip:" + number + "@" + a.cfg.SIPDomain, Domain: a.cfg.SIPDomain})
 }
 
 func (a *app) ownedNumber(ctx context.Context, s session, id int64) (string, int64, error) {
@@ -573,7 +1071,8 @@ func (a *app) resetNumber(w http.ResponseWriter, r *http.Request, s session) {
 		return
 	}
 	a.audit(r.Context(), s.UserID, "number.reset_secret", number, uid, r, nil)
-	_ = a.templates.ExecuteTemplate(w, "secret.html", secretData{Session: s, Number: number, Secret: secret, SIPURI: "sip:" + number + "@" + a.cfg.SIPDomain, Domain: a.cfg.SIPDomain})
+	lang, t := textFor(r)
+	_ = a.templates.ExecuteTemplate(w, "secret.html", secretData{Session: s, Lang: lang, T: t, Number: number, Secret: secret, SIPURI: "sip:" + number + "@" + a.cfg.SIPDomain, Domain: a.cfg.SIPDomain})
 }
 
 func (a *app) toggleNumber(w http.ResponseWriter, r *http.Request, s session) {
@@ -663,7 +1162,8 @@ func (a *app) admin(w http.ResponseWriter, r *http.Request, s session) {
 		}
 		users = append(users, u)
 	}
-	_ = a.templates.ExecuteTemplate(w, "admin.html", adminData{Session: s, Users: users})
+	lang, t := textFor(r)
+	_ = a.templates.ExecuteTemplate(w, "admin.html", adminData{Session: s, Lang: lang, T: t, Users: users})
 }
 
 func (a *app) adminLimit(w http.ResponseWriter, r *http.Request, s session) {
@@ -701,7 +1201,8 @@ func (a *app) adminCreate(w http.ResponseWriter, r *http.Request, s session) {
 		http.Error(w, err.Error(), 400)
 		return
 	}
-	_ = a.templates.ExecuteTemplate(w, "secret.html", secretData{Session: s, Number: number, Secret: secret, SIPURI: "sip:" + number + "@" + a.cfg.SIPDomain, Domain: a.cfg.SIPDomain})
+	lang, t := textFor(r)
+	_ = a.templates.ExecuteTemplate(w, "secret.html", secretData{Session: s, Lang: lang, T: t, Number: number, Secret: secret, SIPURI: "sip:" + number + "@" + a.cfg.SIPDomain, Domain: a.cfg.SIPDomain})
 }
 
 func (a *app) health(w http.ResponseWriter, r *http.Request) {
@@ -816,6 +1317,7 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", a.health)
 	mux.HandleFunc("GET /login", a.login)
+	mux.HandleFunc("GET /language", a.language)
 	mux.HandleFunc("GET /oauth/callback", a.oauthCallback)
 	mux.HandleFunc("GET /", a.withSession(a.home))
 	mux.HandleFunc("POST /logout", a.postOnly(a.logout))
@@ -823,6 +1325,8 @@ func main() {
 	mux.HandleFunc("POST /numbers/{id}/reset", a.postOnly(a.resetNumber))
 	mux.HandleFunc("POST /numbers/{id}/toggle", a.postOnly(a.toggleNumber))
 	mux.HandleFunc("POST /numbers/{id}/delete", a.postOnly(a.deleteNumber))
+	mux.HandleFunc("POST /numbers/{id}/call-test", a.postOnly(a.callTest))
+	mux.HandleFunc("POST /calls", a.postOnly(a.callNumber))
 	mux.HandleFunc("GET /admin", a.withSession(a.admin))
 	mux.HandleFunc("POST /admin/limit", a.postOnly(a.adminLimit))
 	mux.HandleFunc("POST /admin/numbers", a.postOnly(a.adminCreate))

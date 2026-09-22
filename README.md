@@ -37,10 +37,11 @@ Open on the host/firewall:
 
 - TCP 80/443: nginx / web portal;
 - TCP 5061: SIP over TLS / OpenSIPS;
+- UDP 5060: SIP/UDP compatibility for stock embedded firmware;
 - UDP 20000-29999: RTPengine media.
 
-UDP/TCP 5060, Asterisk, PostgreSQL, RTPengine control port and the VoIP API are
-not published to the Internet.
+Asterisk, PostgreSQL, RTPengine control port and the VoIP API are not published
+to the Internet.
 
 ## OpenSIPS image
 
@@ -126,9 +127,31 @@ Internal application extensions routed to the non-public Asterisk container:
 - `602`: DTMF collection/readback;
 - `603..609`: reserved.
 
+## Web click-to-call and user directory
+
+The authenticated portal lists enabled numbers grouped by Gitea user and their
+current online/offline registration state.  A user with at least one online
+number can select it as the source and click **Ligar** on another online number.
+Asterisk first calls the selected source phone; after it is answered, Asterisk
+dials the destination through OpenSIPS and bridges the two legs.
+
+Each owned online number also has a **Testar telefone** button.  It originates a
+call to that phone and starts Asterisk's `Echo()` application after answer.
+
+The web API talks to Asterisk over AMI on the private Docker network only.  AMI
+is not published on the host, is ACL-restricted to the `voip-api` container,
+and the account has only the `originate` write privilege.  The portal validates
+that the source belongs to the logged-in user, both endpoints are online, and
+limits successful web-originated calls to five per minute per user.
+
+The portal UI is available in **pt-BR** and **en-US**. On the first visit it
+selects a language from the browser `Accept-Language` header (falling back to
+pt-BR), and the PT-BR / EN-US switch in the page header stores the preference
+in the `voip_lang` cookie for subsequent pages and sessions.
+
 ## Security model
 
-- Internet SIP registration is accepted only over TLS/5061.
+- SIP/TLS on 5061 remains available; UDP/5060 is also enabled for stock firmware compatibility in this lab deployment.
 - OpenSIPS applies Pike and request/account rate limits before registration or
   call routing.
 - Caller identity must equal the authenticated SIP username.
