@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="{{.Lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>{{index .T "openwrt_title"}} - {{.Number}}</title>
+<style>
+body{font-family:system-ui,sans-serif;max-width:900px;margin:2rem auto;padding:1rem;background:#0e1117;color:#e6edf3}a{color:#58a6ff}.card{border:1px solid #30363d;background:#161b22;padding:1rem;border-radius:8px;margin:1rem 0}.top{display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap}.language{display:flex;gap:.35rem;align-items:center;color:#8b949e}.language .selected{color:#e6edf3;font-weight:700;text-decoration:none}label{display:block;margin:1rem 0 .35rem}input,select,button{box-sizing:border-box;border:1px solid #30363d;background:#21262d;color:#e6edf3;padding:.65rem .8rem;border-radius:6px}input,select{width:100%}button{margin-top:1rem;border-color:#238636}.secondary{border-color:#30363d;margin-left:.5rem}button:hover{background:#30363d;cursor:pointer}.muted{color:#8b949e}.number{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;background:#0d1117;padding:.7rem;border-radius:6px;user-select:all}.grid{display:grid;grid-template-columns:1fr 1fr;gap:1rem}@media(max-width:640px){.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="top">
+  <p><a href="/">← {{index .T "back_numbers"}}</a></p>
+  <div class="language" aria-label="{{index .T "language"}}">
+    <a href="/language?lang=pt-BR&next=/numbers/{{.NumberID}}/openwrt" {{if eq .Lang "pt-BR"}}aria-current="page" class="selected"{{end}}>PT-BR</a><span>·</span>
+    <a href="/language?lang=en-US&next=/numbers/{{.NumberID}}/openwrt" {{if eq .Lang "en-US"}}aria-current="page" class="selected"{{end}}>EN-US</a>
+  </div>
+</div>
+<h1>{{index .T "openwrt_title"}}</h1>
+<div class="card">
+  <p>{{index .T "openwrt_help"}}</p>
+  <div class="number">{{.Number}} @ {{.Domain}}</div>
+</div>
+<form class="card" method="post" action="/numbers/{{.NumberID}}/openwrt/download" autocomplete="off">
+  <div class="grid">
+    <div>
+      <label for="fxs_line">{{index .T "fxs_line"}}</label>
+      <input id="fxs_line" name="fxs_line" type="number" min="0" max="31" value="0" required>
+    </div>
+    <div>
+      <label for="transport">{{index .T "transport"}}</label>
+      <select id="transport" name="transport">
+        <option value="udp">UDP / 5060</option>
+        <option value="tls">TLS / 5061</option>
+      </select>
+    </div>
+  </div>
+  <label for="country">{{index .T "country"}}</label>
+  <select id="country" name="country">
+    <option value="br" {{if eq .Lang "pt-BR"}}selected{{end}}>Brasil (BR)</option>
+    <option value="us" {{if eq .Lang "en-US"}}selected{{end}}>United States (US)</option>
+  </select>
+
+  <label for="secret">{{index .T "sip_secret"}}</label>
+  <input id="secret" name="secret" type="password" spellcheck="false" autocapitalize="off" autocomplete="new-password">
+  <p class="muted">{{index .T "sip_secret_optional"}}</p>
+  <button type="submit" name="mode" value="bundle">{{index .T "download_bundle"}}</button>
+  <button class="secondary" type="submit" name="mode" value="template">{{index .T "download_template"}}</button>
+</form>
+</body>
+</html>

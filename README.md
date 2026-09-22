@@ -200,3 +200,26 @@ The NG control socket listens only on `10.4.0.1:22222`; media binds directly on
 the host and advertises `VOIP_PUBLIC_IP`. If the public address is NATed, the
 entrypoint auto-detects the host's outbound IPv4. Override with
 `RTPENGINE_EXTERNAL_BIND_IP` when necessary.
+
+## OpenWrt configuration bundle
+
+Each owned number has an **OpenWrt** action in the authenticated portal. The
+page lets the user select the EN75xx FXS line, SIP transport (UDP/5060 or
+TLS/5061) and tone country, then downloads a per-number `.tar.gz` containing:
+
+- `pjsip.conf`;
+- `extensions.conf`;
+- `en75xx.conf`;
+- `indications.conf.fragment`;
+- `README.txt`.
+
+The SIP secret is optional. If omitted, `pjsip.conf` contains `CHANGE_ME`. If a
+secret is supplied, the API verifies it against the stored SIP Digest HA1 before
+including it in the download; the plaintext is not written to the database or
+audit log. The create/reset credential page can also download a ready bundle
+immediately while the newly generated secret is still visible.
+
+Generated bundles use `9600` for a local EN75xx/PCM echo test and leave `600`
+for the server-side echo test. `indications.conf.fragment` is intentionally a
+fragment: merge its `country = ...` setting into the existing Asterisk file so
+the distribution's tone-zone definitions are not overwritten.

@@ -1,7 +1,10 @@
 package main
 
 import (
+	"archive/tar"
 	"bufio"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/md5"
 	"crypto/rand"
@@ -111,13 +114,23 @@ type adminData struct {
 }
 
 type secretData struct {
-	Session session
-	Lang    string
-	T       map[string]string
-	Number  string
-	Secret  string
-	SIPURI  string
-	Domain  string
+	Session  session
+	Lang     string
+	T        map[string]string
+	NumberID int64
+	Number   string
+	Secret   string
+	SIPURI   string
+	Domain   string
+}
+
+type openWrtData struct {
+	Session  session
+	Lang     string
+	T        map[string]string
+	NumberID int64
+	Number   string
+	Domain   string
 }
 
 type oauthTokenResponse struct {
@@ -192,6 +205,17 @@ var translations = map[string]map[string]string{
 		"calling_prefix":         "Chamando seu telefone ",
 		"calling_middle":         "; ao atender, o servidor ligará para ",
 		"calling_suffix":         ".",
+		"openwrt":                "OpenWrt",
+		"openwrt_title":          "Configuração OpenWrt",
+		"openwrt_help":           "Gere os arquivos do Asterisk para registrar este número no serviço e ligar uma porta FXS EN75xx.",
+		"fxs_line":               "Linha FXS",
+		"transport":              "Transporte SIP",
+		"country":                "País / tons",
+		"sip_secret":             "Segredo SIP",
+		"sip_secret_optional":    "Opcional. Se ficar vazio, o arquivo será gerado com CHANGE_ME. Se informado, o segredo é validado e incluído no pacote, sem ser armazenado em texto puro.",
+		"download_bundle":        "Baixar pacote OpenWrt",
+		"download_template":      "Baixar template sem segredo",
+		"openwrt_ready":          "Pacote pronto para /etc/asterisk",
 	},
 	"en-US": {
 		"admin":                  "Admin",
@@ -251,6 +275,17 @@ var translations = map[string]map[string]string{
 		"calling_prefix":         "Calling your phone ",
 		"calling_middle":         "; after you answer, the server will call ",
 		"calling_suffix":         ".",
+		"openwrt":                "OpenWrt",
+		"openwrt_title":          "OpenWrt configuration",
+		"openwrt_help":           "Generate Asterisk files to register this number with the service and drive an EN75xx FXS line.",
+		"fxs_line":               "FXS line",
+		"transport":              "SIP transport",
+		"country":                "Country / tones",
+		"sip_secret":             "SIP secret",
+		"sip_secret_optional":    "Optional. If left blank, the files use CHANGE_ME. If provided, the secret is validated and included in the bundle without being stored as plaintext.",
+		"download_bundle":        "Download OpenWrt bundle",
+		"download_template":      "Download template without secret",
+		"openwrt_ready":          "Bundle ready for /etc/asterisk",
 	},
 }
 
@@ -959,63 +994,64 @@ func firstFreeSlot(ctx context.Context, db *pgxpool.Pool, uid int64) (int, error
 	return 0, errors.New("no free slots")
 }
 
-func (a *app) createNumberFor(ctx context.Context, actor session, targetUID int64, r *http.Request) (string, string, error) {
+func (a *app) createNumberFor(ctx context.Context, actor session, targetUID int64, r *http.Request) (int64, string, string, error) {
 	if targetUID <= 0 || targetUID > 999999999 {
-		return "", "", errors.New("Gitea UID is outside the 9-digit number namespace")
+		return 0, "", "", errors.New("Gitea UID is outside the 9-digit number namespace")
 	}
 	var active, prohibited bool
 	if err := a.voip.QueryRow(ctx, `SELECT active,prohibit_login FROM gitea_users WHERE gitea_user_id=$1`, targetUID).Scan(&active, &prohibited); err != nil {
-		return "", "", errors.New("unknown user")
+		return 0, "", "", errors.New("unknown user")
 	}
 	if !active || prohibited {
-		return "", "", errors.New("user is inactive")
+		return 0, "", "", errors.New("user is inactive")
 	}
 	limit := a.userLimit(ctx, targetUID)
 	var count int
 	if err := a.voip.QueryRow(ctx, `SELECT count(*) FROM voip_numbers WHERE gitea_user_id=$1`, targetUID).Scan(&count); err != nil {
-		return "", "", err
+		return 0, "", "", err
 	}
 	if count >= limit {
-		return "", "", fmt.Errorf("number limit reached (%d)", limit)
+		return 0, "", "", fmt.Errorf("number limit reached (%d)", limit)
 	}
 	slot, err := firstFreeSlot(ctx, a.voip, targetUID)
 	if err != nil {
-		return "", "", err
+		return 0, "", "", err
 	}
 	number := fmt.Sprintf("%s%09d%02d", a.cfg.NumberPrefix, targetUID, slot)
 	secret, err := randomToken(24)
 	if err != nil {
-		return "", "", err
+		return 0, "", "", err
 	}
 	ha1, h256, h512 := digestHashes(number, a.cfg.SIPDomain, secret)
 	tx, err := a.voip.Begin(ctx)
 	if err != nil {
-		return "", "", err
+		return 0, "", "", err
 	}
 	defer tx.Rollback(ctx)
-	_, err = tx.Exec(ctx, `INSERT INTO voip_numbers(gitea_user_id,slot,number,ha1,ha1_sha256,ha1_sha512t256) VALUES($1,$2,$3,$4,$5,$6)`, targetUID, slot, number, ha1, h256, h512)
+	var numberID int64
+	err = tx.QueryRow(ctx, `INSERT INTO voip_numbers(gitea_user_id,slot,number,ha1,ha1_sha256,ha1_sha512t256) VALUES($1,$2,$3,$4,$5,$6) RETURNING id`, targetUID, slot, number, ha1, h256, h512).Scan(&numberID)
 	if err != nil {
-		return "", "", err
+		return 0, "", "", err
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO subscriber(username,domain,password,ha1,ha1_sha256,ha1_sha512t256) VALUES($1,$2,'',$3,$4,$5) ON CONFLICT(username,domain) DO UPDATE SET ha1=excluded.ha1,ha1_sha256=excluded.ha1_sha256,ha1_sha512t256=excluded.ha1_sha512t256`, number, a.cfg.SIPDomain, ha1, h256, h512)
 	if err != nil {
-		return "", "", err
+		return 0, "", "", err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return "", "", err
+		return 0, "", "", err
 	}
 	a.audit(ctx, actor.UserID, "number.create", number, targetUID, r, map[string]any{"slot": slot})
-	return number, secret, nil
+	return numberID, number, secret, nil
 }
 
 func (a *app) createNumber(w http.ResponseWriter, r *http.Request, s session) {
-	number, secret, err := a.createNumberFor(r.Context(), s, s.UserID, r)
+	numberID, number, secret, err := a.createNumberFor(r.Context(), s, s.UserID, r)
 	if err != nil {
 		http.Redirect(w, r, "/?message="+url.QueryEscape(err.Error()), http.StatusSeeOther)
 		return
 	}
 	lang, t := textFor(r)
-	_ = a.templates.ExecuteTemplate(w, "secret.html", secretData{Session: s, Lang: lang, T: t, Number: number, Secret: secret, SIPURI: "sip:" + number + "@" + a.cfg.SIPDomain, Domain: a.cfg.SIPDomain})
+	_ = a.templates.ExecuteTemplate(w, "secret.html", secretData{Session: s, Lang: lang, T: t, NumberID: numberID, Number: number, Secret: secret, SIPURI: "sip:" + number + "@" + a.cfg.SIPDomain, Domain: a.cfg.SIPDomain})
 }
 
 func (a *app) ownedNumber(ctx context.Context, s session, id int64) (string, int64, error) {
@@ -1072,7 +1108,381 @@ func (a *app) resetNumber(w http.ResponseWriter, r *http.Request, s session) {
 	}
 	a.audit(r.Context(), s.UserID, "number.reset_secret", number, uid, r, nil)
 	lang, t := textFor(r)
-	_ = a.templates.ExecuteTemplate(w, "secret.html", secretData{Session: s, Lang: lang, T: t, Number: number, Secret: secret, SIPURI: "sip:" + number + "@" + a.cfg.SIPDomain, Domain: a.cfg.SIPDomain})
+	_ = a.templates.ExecuteTemplate(w, "secret.html", secretData{Session: s, Lang: lang, T: t, NumberID: id, Number: number, Secret: secret, SIPURI: "sip:" + number + "@" + a.cfg.SIPDomain, Domain: a.cfg.SIPDomain})
+}
+
+func (a *app) openWrtPage(w http.ResponseWriter, r *http.Request, s session) {
+	id, err := parseID(r)
+	if err != nil {
+		http.Error(w, "bad id", http.StatusBadRequest)
+		return
+	}
+	number, _, err := a.ownedNumber(r.Context(), s, id)
+	if err != nil {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	lang, t := textFor(r)
+	var page bytes.Buffer
+	if err := a.templates.ExecuteTemplate(&page, "openwrt.html", openWrtData{
+		Session: s, Lang: lang, T: t, NumberID: id, Number: number, Domain: a.cfg.SIPDomain,
+	}); err != nil {
+		log.Printf("render openwrt page for number id %d: %v", id, err)
+		http.Error(w, "template error", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write(page.Bytes())
+}
+
+func openWrtPJSIP(number, secret, domain, transport string) string {
+	if transport == "tls" {
+		return fmt.Sprintf(`; Generated by VoIP Lab for OpenWrt/Asterisk
+; Number: %s
+
+[voip-tls]
+type=transport
+protocol=tls
+bind=0.0.0.0:0
+method=tlsv1_2
+verify_server=yes
+allow_reload=yes
+ca_list_file=/etc/ssl/certs/ca-certificates.crt
+
+[%s-auth]
+type=auth
+auth_type=userpass
+username=%s
+password=%s
+
+[voip-out-aor]
+type=aor
+contact=sip:%s:5061;transport=tls
+qualify_frequency=30
+qualify_timeout=3.0
+
+[voip-out]
+type=endpoint
+transport=voip-tls
+outbound_auth=%s-auth
+aors=voip-out-aor
+from_user=%s
+from_domain=%s
+context=from-voip
+disallow=all
+allow=alaw,ulaw
+direct_media=no
+rtp_symmetric=yes
+force_rport=yes
+rewrite_contact=yes
+media_encryption=no
+
+[%s-reg]
+type=registration
+transport=voip-tls
+outbound_auth=%s-auth
+server_uri=sip:%s:5061;transport=tls
+client_uri=sip:%s@%s
+contact_user=%s
+endpoint=voip-out
+line=yes
+retry_interval=30
+forbidden_retry_interval=300
+fatal_retry_interval=300
+expiration=600
+max_retries=0
+`, number, number, number, secret, domain, number, number, domain, number, number, domain, number, domain, number)
+	}
+	return fmt.Sprintf(`; Generated by VoIP Lab for OpenWrt/Asterisk
+; Number: %s
+
+[voip-udp]
+type=transport
+protocol=udp
+bind=0.0.0.0:5060
+allow_reload=yes
+
+[%s-auth]
+type=auth
+auth_type=userpass
+username=%s
+password=%s
+
+[voip-out-aor]
+type=aor
+contact=sip:%s:5060
+qualify_frequency=30
+qualify_timeout=3.0
+
+[voip-out]
+type=endpoint
+transport=voip-udp
+outbound_auth=%s-auth
+aors=voip-out-aor
+from_user=%s
+from_domain=%s
+context=from-voip
+disallow=all
+allow=alaw,ulaw
+direct_media=no
+rtp_symmetric=yes
+force_rport=yes
+rewrite_contact=yes
+media_encryption=no
+
+[%s-reg]
+type=registration
+transport=voip-udp
+outbound_auth=%s-auth
+server_uri=sip:%s:5060
+client_uri=sip:%s@%s
+contact_user=%s
+endpoint=voip-out
+line=yes
+retry_interval=30
+forbidden_retry_interval=300
+fatal_retry_interval=300
+expiration=600
+max_retries=0
+`, number, number, number, secret, domain, number, number, domain, number, number, domain, number, domain, number)
+}
+
+func openWrtExtensions(number string, line int) string {
+	return fmt.Sprintf(`; Generated by VoIP Lab for chan_en75xx
+
+[fxs-line%d]
+; Local PCM/FXS echo test (does not use the Internet service).
+exten => 9600,1,Answer()
+ same => n,Wait(1)
+ same => n,Echo()
+ same => n,Hangup()
+
+; Send all other numeric dial strings to VoIP Lab.
+exten => _X.,1,Set(CALLERID(num)=%s)
+ same => n,Dial(PJSIP/${EXTEN}@voip-out,60)
+ same => n,Hangup()
+
+[from-voip]
+; Calls received for this registration ring the selected physical FXS line.
+exten => _X!,1,Dial(EN75XX/%d,60)
+ same => n,Hangup()
+exten => s,1,Dial(EN75XX/%d,60)
+ same => n,Hangup()
+`, line, number, line, line)
+}
+
+func openWrtEN75xx(number string, line int, country string) string {
+	language := "pt_BR"
+	if country == "us" {
+		language = "en"
+	}
+	return fmt.Sprintf(`; Generated by VoIP Lab for chan_en75xx
+
+[general]
+
+[line%d]
+device          = /dev/en75xx-fxs%d
+context         = fxs-line%d
+callerid        = "VoIP %s" <%s>
+language        = %s
+immediate       = no
+hardware_dtmf   = no
+; Let Asterisk indications.conf generate the country's call-progress tones.
+hardware_tones  = no
+dialtone_volume = 3500
+callprogress_volume = 5000
+`, line, line, line, number, number, language)
+}
+
+func openWrtReadme(lang, number, domain, transport, country string, line int, hasSecret bool) string {
+	port := "5060/UDP"
+	if transport == "tls" {
+		port = "5061/TLS"
+	}
+	secretNotePT := "O pjsip.conf contém CHANGE_ME; substitua pelo segredo SIP atual antes de reiniciar o Asterisk."
+	secretNoteEN := "pjsip.conf contains CHANGE_ME; replace it with the current SIP secret before restarting Asterisk."
+	if hasSecret {
+		secretNotePT = "O pjsip.conf já contém o segredo SIP validado. Proteja o arquivo e apague cópias desnecessárias do pacote."
+		secretNoteEN = "pjsip.conf already contains the validated SIP secret. Protect the file and remove unnecessary copies of this bundle."
+	}
+	if lang == "en-US" {
+		return fmt.Sprintf(`VoIP Lab - OpenWrt / Asterisk
+================================
+
+Number: %s
+Server: %s
+Transport: %s
+FXS line: EN75XX/%d
+Tone country: %s
+
+%s
+
+Files
+-----
+pjsip.conf              SIP registration and endpoint.
+extensions.conf          Dialplan: 9600 local echo, other numbers through VoIP Lab, inbound calls to the selected FXS.
+en75xx.conf              chan_en75xx physical line configuration.
+indications.conf.fragment  Merge the country= line into your existing indications.conf; do not overwrite the distro's tone definitions.
+
+Install
+-------
+1. Back up /etc/asterisk first.
+2. Review the generated files.
+3. Install/merge pjsip.conf, extensions.conf and en75xx.conf into /etc/asterisk/.
+4. Merge indications.conf.fragment into the [general] section of your existing /etc/asterisk/indications.conf.
+5. Restart Asterisk:
+
+   /etc/init.d/asterisk restart
+
+6. Verify:
+
+   asterisk -rx 'module show like en75xx'
+   asterisk -rx 'en75xx show lines'
+   asterisk -rx 'pjsip show registrations'
+   asterisk -rx 'pjsip show endpoint voip-out'
+
+7. Pick up the analog phone and dial 9600 for a local FXS/PCM echo test, then dial 600 for the server-side echo test.
+`, number, domain, port, line, strings.ToUpper(country), secretNoteEN)
+	}
+	return fmt.Sprintf(`VoIP Lab - OpenWrt / Asterisk
+================================
+
+Número: %s
+Servidor: %s
+Transporte: %s
+Linha FXS: EN75XX/%d
+País dos tons: %s
+
+%s
+
+Arquivos
+--------
+pjsip.conf               Registro SIP e endpoint.
+extensions.conf           Dialplan: 9600 é echo local, demais números vão pelo VoIP Lab e chamadas recebidas tocam a FXS escolhida.
+en75xx.conf               Configuração da linha física do chan_en75xx.
+indications.conf.fragment Mescle a linha country= no indications.conf existente; não sobrescreva as definições de tons do pacote Asterisk.
+
+Instalação
+----------
+1. Faça backup de /etc/asterisk.
+2. Revise os arquivos gerados.
+3. Instale/mescle pjsip.conf, extensions.conf e en75xx.conf em /etc/asterisk/.
+4. Mescle indications.conf.fragment na seção [general] do /etc/asterisk/indications.conf existente.
+5. Reinicie o Asterisk:
+
+   /etc/init.d/asterisk restart
+
+6. Confira:
+
+   asterisk -rx 'module show like en75xx'
+   asterisk -rx 'en75xx show lines'
+   asterisk -rx 'pjsip show registrations'
+   asterisk -rx 'pjsip show endpoint voip-out'
+
+7. Tire o telefone analógico do gancho e disque 9600 para echo local FXS/PCM; depois disque 600 para o echo do servidor.
+`, number, domain, port, line, strings.ToUpper(country), secretNotePT)
+}
+
+func buildOpenWrtBundle(lang, number, secret, domain, transport, country string, line int) ([]byte, error) {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	base := "voip-openwrt-" + number + "/"
+	files := []struct {
+		name string
+		body string
+		mode int64
+	}{
+		{"pjsip.conf", openWrtPJSIP(number, secret, domain, transport), 0600},
+		{"extensions.conf", openWrtExtensions(number, line), 0644},
+		{"en75xx.conf", openWrtEN75xx(number, line, country), 0644},
+		{"indications.conf.fragment", "[general]\ncountry = " + country + "\n", 0644},
+		{"README.txt", openWrtReadme(lang, number, domain, transport, country, line, secret != "CHANGE_ME"), 0644},
+	}
+	for _, f := range files {
+		data := []byte(f.body)
+		if err := tw.WriteHeader(&tar.Header{Name: base + f.name, Mode: f.mode, Size: int64(len(data)), ModTime: time.Unix(0, 0)}); err != nil {
+			return nil, err
+		}
+		if _, err := tw.Write(data); err != nil {
+			return nil, err
+		}
+	}
+	if err := tw.Close(); err != nil {
+		return nil, err
+	}
+	if err := gz.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func (a *app) openWrtDownload(w http.ResponseWriter, r *http.Request, s session) {
+	id, err := parseID(r)
+	if err != nil {
+		http.Error(w, "bad id", http.StatusBadRequest)
+		return
+	}
+	number, uid, err := a.ownedNumber(r.Context(), s, id)
+	if err != nil {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	line, err := strconv.Atoi(strings.TrimSpace(r.FormValue("fxs_line")))
+	if err != nil || line < 0 || line > 31 {
+		http.Error(w, "invalid FXS line", http.StatusBadRequest)
+		return
+	}
+	transport := strings.ToLower(strings.TrimSpace(r.FormValue("transport")))
+	if transport != "udp" && transport != "tls" {
+		http.Error(w, "invalid transport", http.StatusBadRequest)
+		return
+	}
+	country := strings.ToLower(strings.TrimSpace(r.FormValue("country")))
+	if country != "br" && country != "us" {
+		http.Error(w, "invalid country", http.StatusBadRequest)
+		return
+	}
+	secret := r.FormValue("secret")
+	if strings.EqualFold(strings.TrimSpace(r.FormValue("mode")), "template") {
+		secret = ""
+	}
+	withSecret := secret != ""
+	if !withSecret {
+		secret = "CHANGE_ME"
+	} else {
+		var storedHA1 string
+		if err := a.voip.QueryRow(r.Context(), `SELECT ha1 FROM voip_numbers WHERE id=$1`, id).Scan(&storedHA1); err != nil {
+			http.Error(w, "database error", http.StatusInternalServerError)
+			return
+		}
+		ha1, _, _ := digestHashes(number, a.cfg.SIPDomain, secret)
+		if subtle.ConstantTimeCompare([]byte(strings.ToLower(storedHA1)), []byte(strings.ToLower(ha1))) != 1 {
+			lang, _ := textFor(r)
+			if lang == "en-US" {
+				http.Error(w, "invalid SIP secret", http.StatusBadRequest)
+			} else {
+				http.Error(w, "segredo SIP inválido", http.StatusBadRequest)
+			}
+			return
+		}
+	}
+	lang, _ := textFor(r)
+	bundle, err := buildOpenWrtBundle(lang, number, secret, a.cfg.SIPDomain, transport, country, line)
+	if err != nil {
+		http.Error(w, "bundle generation failed", http.StatusInternalServerError)
+		return
+	}
+	a.audit(r.Context(), s.UserID, "number.openwrt_download", number, uid, r, map[string]any{
+		"fxs_line": line, "transport": transport, "country": country, "with_secret": withSecret,
+	})
+	w.Header().Set("Content-Type", "application/gzip")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="voip-openwrt-%s.tar.gz"`, number))
+	w.Header().Set("Cache-Control", "no-store, max-age=0")
+	w.Header().Set("Pragma", "no-cache")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(bundle)
 }
 
 func (a *app) toggleNumber(w http.ResponseWriter, r *http.Request, s session) {
@@ -1196,13 +1606,13 @@ func (a *app) adminCreate(w http.ResponseWriter, r *http.Request, s session) {
 		http.Error(w, "bad uid", 400)
 		return
 	}
-	number, secret, err := a.createNumberFor(r.Context(), s, uid, r)
+	numberID, number, secret, err := a.createNumberFor(r.Context(), s, uid, r)
 	if err != nil {
 		http.Error(w, err.Error(), 400)
 		return
 	}
 	lang, t := textFor(r)
-	_ = a.templates.ExecuteTemplate(w, "secret.html", secretData{Session: s, Lang: lang, T: t, Number: number, Secret: secret, SIPURI: "sip:" + number + "@" + a.cfg.SIPDomain, Domain: a.cfg.SIPDomain})
+	_ = a.templates.ExecuteTemplate(w, "secret.html", secretData{Session: s, Lang: lang, T: t, NumberID: numberID, Number: number, Secret: secret, SIPURI: "sip:" + number + "@" + a.cfg.SIPDomain, Domain: a.cfg.SIPDomain})
 }
 
 func (a *app) health(w http.ResponseWriter, r *http.Request) {
@@ -1326,6 +1736,8 @@ func main() {
 	mux.HandleFunc("POST /numbers/{id}/toggle", a.postOnly(a.toggleNumber))
 	mux.HandleFunc("POST /numbers/{id}/delete", a.postOnly(a.deleteNumber))
 	mux.HandleFunc("POST /numbers/{id}/call-test", a.postOnly(a.callTest))
+	mux.HandleFunc("GET /numbers/{id}/openwrt", a.withSession(a.openWrtPage))
+	mux.HandleFunc("POST /numbers/{id}/openwrt/download", a.postOnly(a.openWrtDownload))
 	mux.HandleFunc("POST /calls", a.postOnly(a.callNumber))
 	mux.HandleFunc("GET /admin", a.withSession(a.admin))
 	mux.HandleFunc("POST /admin/limit", a.postOnly(a.adminLimit))

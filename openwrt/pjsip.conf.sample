@@ -1,14 +1,11 @@
-; Replace NUMBER and SECRET with values issued by https://voip.sirherobrine23.com.br
-; Ensure ca-bundle / ca-certificates is installed on OpenWrt.
+; Static example. The authenticated portal can generate a per-number bundle.
+; Replace NUMBER and SECRET, or use OpenWrt -> Download bundle in the web UI.
 
-[voip-tls]
+[voip-udp]
 type=transport
-protocol=tls
-bind=0.0.0.0:0
-method=tlsv1_2
-verify_server=yes
+protocol=udp
+bind=0.0.0.0:5060
 allow_reload=yes
-ca_list_file=/etc/ssl/certs/ca-certificates.crt
 
 [NUMBER-auth]
 type=auth
@@ -18,36 +15,37 @@ password=SECRET
 
 [voip-out-aor]
 type=aor
-contact=sip:sip.sirherobrine23.com.br:5061;transport=tls
+contact=sip:sip.sirherobrine23.com.br:5060
 qualify_frequency=30
+qualify_timeout=3.0
 
 [voip-out]
 type=endpoint
-transport=voip-tls
+transport=voip-udp
 outbound_auth=NUMBER-auth
 aors=voip-out-aor
 from_user=NUMBER
 from_domain=sip.sirherobrine23.com.br
+context=from-voip
 disallow=all
 allow=alaw,ulaw
 direct_media=no
 rtp_symmetric=yes
 force_rport=yes
 rewrite_contact=yes
-; Public media defaults to SDES-SRTP. The target image needs res_srtp/libsrtp.
-; If an early bring-up image does not have res_srtp yet, temporarily set this
-; to "no" for that lab endpoint only.
-media_encryption=sdes
+media_encryption=no
 
 [NUMBER-reg]
 type=registration
-transport=voip-tls
+transport=voip-udp
 outbound_auth=NUMBER-auth
-server_uri=sip:sip.sirherobrine23.com.br:5061;transport=tls
+server_uri=sip:sip.sirherobrine23.com.br:5060
 client_uri=sip:NUMBER@sip.sirherobrine23.com.br
 contact_user=NUMBER
 endpoint=voip-out
 line=yes
 retry_interval=30
 forbidden_retry_interval=300
-expiration=300
+fatal_retry_interval=300
+expiration=600
+max_retries=0

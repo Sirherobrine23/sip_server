@@ -42,6 +42,7 @@
   <td>
     <div class="actions">
       {{if and .Enabled .Registered}}<form method="post" action="/numbers/{{.ID}}/call-test"><button class="call">{{index $root.T "test_phone"}}</button></form>{{end}}
+      <a class="button" href="/numbers/{{.ID}}/openwrt">{{index $root.T "openwrt"}}</a>
       <form method="post" action="/numbers/{{.ID}}/reset"><button>{{index $root.T "reset_secret"}}</button></form>
       <form method="post" action="/numbers/{{.ID}}/toggle"><button>{{if .Enabled}}{{index $root.T "deactivate"}}{{else}}{{index $root.T "activate"}}{{end}}</button></form>
       <form method="post" action="/numbers/{{.ID}}/delete"><button class="danger">{{index $root.T "delete"}}</button></form>
