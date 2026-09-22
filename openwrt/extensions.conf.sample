@@ -1,0 +1,9 @@
+; Map one provisioned test number to one physical EN75XX FXS line.
+[fxs-line0]
+exten => _X!,1,Set(CALLERID(num)=NUMBER)
+ same => n,Dial(PJSIP/${EXTEN}@voip-out,60)
+ same => n,Hangup()
+
+[from-voip]
+exten => NUMBER,1,Dial(EN75XX/0,60)
+ same => n,Hangup()

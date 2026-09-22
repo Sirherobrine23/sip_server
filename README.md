@@ -1,0 +1,179 @@
+# VoIP test service
+
+Public VoIP test service for the EN75xx/EN752x FXS drivers.  The public SIP
+registrar/proxy is OpenSIPS; media crosses RTPengine; Asterisk is an internal
+application server only.  User ownership comes from Gitea.
+
+## Addressing
+
+Each Gitea account owns a deterministic namespace:
+
+```
+11 + <Gitea user ID padded to 9 digits> + <slot 00..99>
+```
+
+For Gitea UID `42`, the range is `1100000004200` through
+`1100000004299`.  The default quota is 5 numbers and administrators can change
+it from the web UI up to 100.
+
+## Database isolation
+
+There is **one PostgreSQL container** (`db`) and two databases:
+
+- `gitea`: existing Gitea database;
+- `voip`: OpenSIPS + management tables.
+
+`voip-db-init` creates two roles:
+
+- `voip`: owner of the `voip` database;
+- `voip_gitea_ro`: read-only access only to the Gitea identity columns needed
+  by the sync job.  It cannot read Gitea password/hash columns.
+
+No PostgreSQL port is published by this compose file.
+
+## Public ports
+
+Open on the host/firewall:
+
+- TCP 80/443: nginx / web portal;
+- TCP 5061: SIP over TLS / OpenSIPS;
+- UDP 20000-29999: RTPengine media.
+
+UDP/TCP 5060, Asterisk, PostgreSQL, RTPengine control port and the VoIP API are
+not published to the Internet.
+
+## OpenSIPS image
+
+The OpenSIPS container is built from Debian Trixie and installs OpenSIPS
+`3.6.9-1` plus the PostgreSQL/TLS modules from the same official OpenSIPS APT
+repository and exact revision. This deliberately avoids mixing a stale prebuilt
+OpenSIPS image with newer module packages. The SQL schema remains owned by the
+`voip-db-init` service, so the OpenSIPS database-schema package is not needed in
+the runtime image.
+
+## First setup
+
+1. Create DNS A/AAAA records for:
+
+   - `sip.sirherobrine23.com.br`
+   - `voip.sirherobrine23.com.br`
+
+   The existing wildcard TLS certificate in the `ssl` volume must cover both.
+
+2. Create an OAuth2 application in Gitea.  Callback URL:
+
+   ```
+   https://voip.sirherobrine23.com.br/oauth/callback
+   ```
+
+3. Edit the root `.env` and set at least:
+
+   ```ini
+   VOIP_PUBLIC_IP=<public IPv4 of the Docker host>
+   VOIP_GITEA_OAUTH_CLIENT_ID=<Gitea OAuth client id>
+   VOIP_GITEA_OAUTH_CLIENT_SECRET=<Gitea OAuth client secret>
+   VOIP_ADMIN_GITEA_IDS=<comma-separated numeric Gitea user IDs>
+   ```
+
+   Random database passwords have already been generated in the returned tree.
+   Replace them if desired before the first deployment.  Keep the VoIP DB
+   passwords URL-safe unless you percent-encode them in the connection URLs.
+
+4. Build and start:
+
+   ```sh
+   docker compose build opensips rtpengine asterisk voip-api
+   docker compose up -d db voip-db-init rtpengine asterisk opensips voip-api nginx
+   ```
+
+5. Check:
+
+   ```sh
+   docker compose ps
+   docker compose logs --tail=100 voip-db-init opensips rtpengine voip-api asterisk
+   ```
+
+6. Open `https://voip.sirherobrine23.com.br`, authenticate with Gitea and create
+   a number.  The SIP password is shown exactly once.  Only SIP Digest hashes
+   are stored in PostgreSQL; resetting the password invalidates active contacts.
+
+## Gitea synchronization
+
+`voip-api` reads `id`, `name`, `is_active` and `prohibit_login` from the Gitea
+database through the read-only role every `VOIP_SYNC_INTERVAL` (30 seconds by
+default).  A disabled/prohibited/deleted Gitea account loses its OpenSIPS auth
+rows and current registrations automatically.
+
+The administrative page is `/admin`.  Access is controlled by numeric Gitea IDs
+from `VOIP_ADMIN_GITEA_IDS`; it is public over HTTPS but still requires a valid
+Gitea OAuth session.
+
+## SIP / EN75xx client
+
+See `openwrt/pjsip.conf.sample` and `openwrt/extensions.conf.sample`.
+Replace `NUMBER` and `SECRET` with the credentials issued by the portal, then map
+that number to an `EN75XX/N` line in the local Asterisk dialplan.
+
+The sample uses SIP/TLS plus SDES-SRTP by default. The embedded Asterisk image
+therefore needs `res_srtp`/libsrtp. During an early driver bring-up, an endpoint
+that lacks `res_srtp` can temporarily use `media_encryption=no`; RTPengine still
+anchors that media, but it is not encrypted on the Internet-facing leg.
+
+Internal application extensions routed to the non-public Asterisk container:
+
+- `600`: audio echo;
+- `601`: tone test;
+- `602`: DTMF collection/readback;
+- `603..609`: reserved.
+
+## Security model
+
+- Internet SIP registration is accepted only over TLS/5061.
+- OpenSIPS applies Pike and request/account rate limits before registration or
+  call routing.
+- Caller identity must equal the authenticated SIP username.
+- Asterisk is not an Internet registrar and has no host ports.
+- RTPengine's NG control port is Docker-internal only.
+- SIP plaintext passwords are never persisted; the UI reveals a newly generated
+  password only at create/reset time.
+- Web sessions are random bearer cookies; only SHA-256 hashes of session tokens
+  are stored in the database.
+
+For a public deployment, firewall the host so the only additional VoIP ingress
+is TCP/5061 and UDP/20000-29999, and keep Docker/SSH administration separately
+hardened.
+
+## Rebuilding OpenSIPS after an image/package change
+
+If a previous OpenSIPS image was partially built, force only that service to be
+rebuilt before bringing the stack up again:
+
+```sh
+docker compose build --no-cache opensips
+docker compose up -d --build
+```
+
+The OpenSIPS entrypoint validates the generated configuration with `opensips -C`
+before starting. A missing certificate or an invalid OpenSIPS configuration now
+causes a direct, readable container log instead of a restart loop with a generic
+error.
+
+## ARM64 / AArch64
+
+The official OpenSIPS APT repository currently publishes amd64 packages only.
+The `voip/opensips/Dockerfile` therefore builds the pinned OpenSIPS release from
+the upstream source tarball. The build is native and multi-architecture: on an
+ARM64 Docker host it produces an AArch64 OpenSIPS binary, while amd64 hosts build
+x86-64. RTPengine continues to use Debian Trixie's package, which is available
+for ARM64.
+
+
+## RTPengine and Docker networking
+
+RTPengine intentionally uses `network_mode: host`. Do not replace this with a
+Docker `ports: 20000-29999:20000-29999/udp` mapping: Docker expands large port
+ranges into many NAT/proxy entries and can consume large amounts of host memory.
+The NG control socket listens only on `10.4.0.1:22222`; media binds directly on
+the host and advertises `VOIP_PUBLIC_IP`. If the public address is NATed, the
+entrypoint auto-detects the host's outbound IPv4. Override with
+`RTPENGINE_EXTERNAL_BIND_IP` when necessary.

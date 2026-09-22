@@ -1,0 +1,218 @@
+log_level=2
+stderror_enabled=yes
+syslog_enabled=no
+udp_workers=4
+tcp_workers=4
+
+# SIP/TLS is the only public signaling socket. UDP/5060 remains Docker-internal
+# for the Asterisk application server path. OpenSIPS 3.6 uses `as` for the
+# per-socket advertised address.
+socket=tls:0.0.0.0:5061 as ${VOIP_SIP_DOMAIN}:5061
+socket=udp:0.0.0.0:5060
+alias=tls:${VOIP_SIP_DOMAIN}:5061
+# Stable module path supplied by the runtime image; it points at the Debian
+# multiarch directory (/usr/lib/aarch64-linux-gnu/... on ARM64).
+mpath="/usr/lib/opensips/modules"
+
+loadmodule "signaling.so"
+loadmodule "sl.so"
+loadmodule "tm.so"
+loadmodule "rr.so"
+loadmodule "maxfwd.so"
+loadmodule "sipmsgops.so"
+loadmodule "proto_udp.so"
+loadmodule "tls_openssl.so"
+loadmodule "tls_mgm.so"
+loadmodule "proto_tls.so"
+loadmodule "db_postgres.so"
+loadmodule "auth.so"
+loadmodule "auth_db.so"
+loadmodule "usrloc.so"
+loadmodule "registrar.so"
+loadmodule "nathelper.so"
+loadmodule "rtpengine.so"
+loadmodule "pike.so"
+loadmodule "ratelimit.so"
+
+# Explicit TLS server domain.  The wildcard socket match is intentional: the
+# container listener is 0.0.0.0:5061 and Docker may select either IP family.
+modparam("tls_mgm", "server_domain", "voip_server")
+modparam("tls_mgm", "match_ip_address", "[voip_server]*")
+modparam("tls_mgm", "match_sip_domain", "[voip_server]${VOIP_SIP_DOMAIN}")
+modparam("tls_mgm", "certificate", "[voip_server]/ssl/fullchain.pem")
+modparam("tls_mgm", "private_key", "[voip_server]/ssl/privkey.pem")
+modparam("tls_mgm", "ca_list", "[voip_server]/ssl/chain.pem")
+modparam("tls_mgm", "tls_method", "[voip_server]TLSv1_2-TLSv1_3")
+# Client certificates are not used for SIP user authentication; SIP Digest is.
+modparam("tls_mgm", "verify_cert", "[voip_server]0")
+modparam("tls_mgm", "require_cert", "[voip_server]0")
+
+modparam("auth_db", "db_url", "postgres://${VOIP_DB_USER}:${VOIP_DB_PASS}@db/${VOIP_DB_NAME}")
+modparam("auth_db", "calculate_ha1", 0)
+modparam("auth_db", "use_domain", 1)
+# OpenSIPS 3.6 defaults to loading an rpid column which is no longer in the
+# stock subscriber schema. We do not need extra credential AVPs.
+modparam("auth_db", "load_credentials", "")
+
+modparam("usrloc", "db_url", "postgres://${VOIP_DB_USER}:${VOIP_DB_PASS}@db/${VOIP_DB_NAME}")
+modparam("usrloc", "working_mode_preset", "single-instance-sql-write-through")
+modparam("usrloc", "use_domain", 1)
+modparam("usrloc", "nat_bflag", "NAT")
+
+modparam("nathelper", "received_avp", "$avp(received_nh)")
+modparam("registrar", "received_avp", "$avp(received_nh)")
+modparam("registrar", "max_contacts", 4)
+modparam("registrar", "retry_after", 30)
+
+# RTPengine uses host networking so the large RTP range does not go through
+# Docker port publishing. 10.4.0.1 is the host-side gateway of sh23_services.
+modparam("rtpengine", "rtpengine_sock", "udp:10.4.0.1:22222")
+modparam("pike", "sampling_time_unit", 2)
+modparam("pike", "reqs_density_per_unit", 40)
+modparam("pike", "remove_latency", 120)
+modparam("ratelimit", "expire_time", 600)
+
+route {
+    force_rport();
+
+    if (!mf_process_maxfwd_header(10)) {
+        send_reply(483, "Too Many Hops");
+        exit;
+    }
+
+    if (!pike_check_req()) {
+        drop;
+    }
+
+    if (has_totag()) {
+        if (loose_route()) {
+            if (is_method("BYE|CANCEL"))
+                rtpengine_delete();
+            if (is_method("INVITE|UPDATE|ACK") && has_body("application/sdp"))
+                rtpengine_manage("replace-origin replace-session-connection");
+            route(RELAY);
+        }
+        if (is_method("ACK") && t_check_trans())
+            route(RELAY);
+        send_reply(404, "Not here");
+        exit;
+    }
+
+    if (is_method("CANCEL")) {
+        if (t_check_trans())
+            route(RELAY);
+        exit;
+    }
+
+    t_check_trans();
+
+    if (is_method("REGISTER")) {
+        route(REGISTRAR);
+        exit;
+    }
+
+    if (is_method("OPTIONS") && $rU == NULL) {
+        send_reply(200, "OK");
+        exit;
+    }
+
+    if (!is_method("INVITE|ACK|BYE|CANCEL|OPTIONS")) {
+        send_reply(405, "Method Not Allowed");
+        exit;
+    }
+
+    if (is_method("INVITE")) {
+        if (!rl_check("invite_ip_$si", 10, "TAILDROP")) {
+            send_reply(503, "Rate limit");
+            exit;
+        }
+
+        if (!proxy_authorize("${VOIP_SIP_DOMAIN}", "subscriber")) {
+            proxy_challenge("${VOIP_SIP_DOMAIN}", "auth");
+            exit;
+        }
+
+        if ($fU != $au) {
+            send_reply(403, "Caller identity mismatch");
+            exit;
+        }
+        consume_credentials();
+
+        if (!rl_check("invite_user_$au", 5, "TAILDROP")) {
+            send_reply(503, "Account rate limit");
+            exit;
+        }
+
+        record_route();
+    }
+
+    # Internal application-service test extensions.
+    if ($rU =~ "^60[0-9]$") {
+        $avp(media_app) = 1;
+        $du = "sip:asterisk:5060";
+        if (has_body("application/sdp"))
+            rtpengine_manage("replace-origin replace-session-connection direction=external direction=internal");
+        route(RELAY);
+    }
+
+    # Lab namespace: 11 + 9 digit Gitea UID + two digit slot.
+    if ($rU !~ "^11[0-9]{11}$") {
+        send_reply(404, "Unknown extension");
+        exit;
+    }
+
+    if (!lookup("location")) {
+        send_reply(480, "Temporarily Unavailable");
+        exit;
+    }
+
+    if (has_body("application/sdp"))
+        rtpengine_manage("replace-origin replace-session-connection direction=external direction=external");
+
+    route(RELAY);
+}
+
+route[REGISTRAR] {
+    if (!rl_check("register_$si", 5, "TAILDROP")) {
+        send_reply(503, "Rate limit");
+        exit;
+    }
+
+    if (!www_authorize("${VOIP_SIP_DOMAIN}", "subscriber")) {
+        www_challenge("${VOIP_SIP_DOMAIN}", "auth");
+        exit;
+    }
+
+    if ($tU != $au) {
+        send_reply(403, "Registration identity mismatch");
+        exit;
+    }
+    consume_credentials();
+
+    # OpenSIPS 3.6 uses named NAT checks.  This is the exact equivalent of
+    # the legacy numeric mask 23 (1 | 2 | 4 | 16).
+    if (nat_uac_test("private-contact,diff-ip-src-via,private-via,diff-port-src-via")) {
+        fix_nated_register();
+        setbflag("NAT");
+    }
+
+    if (!save("location"))
+        sl_reply_error();
+    exit;
+}
+
+route[RELAY] {
+    t_on_reply("MEDIA_REPLY");
+    if (!t_relay())
+        sl_reply_error();
+    exit;
+}
+
+onreply_route[MEDIA_REPLY] {
+    if (has_body("application/sdp")) {
+        if ($avp(media_app) == 1)
+            rtpengine_manage("replace-origin replace-session-connection direction=internal direction=external");
+        else
+            rtpengine_manage("replace-origin replace-session-connection direction=external direction=external");
+    }
+}

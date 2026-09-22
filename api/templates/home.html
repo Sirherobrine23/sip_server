@@ -1,0 +1,20 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>VoIP Lab</title><style>{{template "css"}}</style></head><body>
+<header><div><h1>VoIP Lab</h1><div>{{.Session.Username}} / Gitea UID {{.Session.UserID}}</div></div><nav>{{if .Session.IsAdmin}}<a href="/admin">Admin</a>{{end}}<form method="post" action="/logout"><button>Sair</button></form></nav></header>
+{{if .Message}}<div class="card warn">{{.Message}}</div>{{end}}
+<div class="card"><strong>Números:</strong> {{len .Numbers}} / {{.Limit}} {{if lt (len .Numbers) .Limit}}<form method="post" action="/numbers"><button>+ Criar número</button></form>{{end}}</div>
+<table><thead><tr><th>Slot</th><th>Número</th><th>Estado</th><th>Registro</th><th>User-Agent / contato</th><th>Ações</th></tr></thead><tbody>
+{{range .Numbers}}<tr><td>{{printf "%02d" .Slot}}</td><td><code>{{.Number}}</code></td><td>{{if .Enabled}}<span class="ok">ativo</span>{{else}}<span class="off">desativado</span>{{end}}</td><td>{{if .Registered}}<span class="ok">online</span>{{else}}<span class="off">offline</span>{{end}}<br><small>{{.LastModified}}</small></td><td>{{.UserAgent}}<br><small><code>{{.Contact}}</code></small></td><td><div class="actions"><form method="post" action="/numbers/{{.ID}}/reset"><button>Reset segredo</button></form><form method="post" action="/numbers/{{.ID}}/toggle"><button>{{if .Enabled}}Desativar{{else}}Ativar{{end}}</button></form><form method="post" action="/numbers/{{.ID}}/delete"><button class="danger">Excluir</button></form></div></td></tr>{{else}}<tr><td colspan="6">Nenhum número provisionado.</td></tr>{{end}}
+</tbody></table>
+</body></html>
+{{define "css"}}:root { color-scheme: dark; font-family: system-ui, sans-serif; background: #0e1117; color: #e6edf3; }
+body { max-width: 1100px; margin: 0 auto; padding: 2rem; }
+a { color: #58a6ff; } header { display:flex; justify-content:space-between; align-items:center; gap:1rem; margin-bottom:2rem; }
+nav { display:flex; gap:1rem; align-items:center; } table { width:100%; border-collapse:collapse; }
+th,td { padding:.65rem; border-bottom:1px solid #30363d; text-align:left; vertical-align:middle; }
+button,.button,input { border:1px solid #30363d; background:#21262d; color:#e6edf3; padding:.55rem .8rem; border-radius:6px; }
+button:hover,.button:hover { background:#30363d; cursor:pointer; } .danger { border-color:#f85149; }
+.ok { color:#3fb950; } .off { color:#8b949e; } .warn { color:#d29922; }
+.card { border:1px solid #30363d; padding:1rem; border-radius:8px; margin:1rem 0; background:#161b22; }
+.actions { display:flex; flex-wrap:wrap; gap:.4rem; } form { display:inline; } code { overflow-wrap:anywhere; }
+.secret { font-size:1.05rem; user-select:all; background:#0d1117; padding:.8rem; display:block; border-radius:6px; }
+{{end}}
