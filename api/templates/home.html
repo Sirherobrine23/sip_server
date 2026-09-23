@@ -28,6 +28,19 @@
   {{if lt (len .Numbers) .Limit}}<form method="post" action="/numbers"><button>{{index .T "create_number"}}</button></form>{{end}}
 </div>
 
+<h2>{{index .T "test_channels"}}</h2>
+<div class="card">
+  <p class="muted">{{index .T "test_channels_help"}}</p>
+  <table>
+    <tbody>
+      <tr><td><code>600</code></td><td>{{index .T "test_echo"}}</td></tr>
+      <tr><td><code>601</code></td><td>{{index .T "test_tone"}}</td></tr>
+      <tr><td><code>602</code></td><td>{{index .T "test_dtmf"}}</td></tr>
+      <tr><td><code>603</code></td><td><strong>{{index .T "test_radio"}}</strong><br><small class="muted">{{index .T "test_radio_help"}}</small><br><a href="/radios">{{index .T "radio_list"}}</a></td></tr>
+    </tbody>
+  </table>
+</div>
+
 <h2>{{index .T "my_phones"}}</h2>
 <table>
 <thead><tr><th>{{index .T "slot"}}</th><th>{{index .T "number"}}</th><th>{{index .T "status"}}</th><th>{{index .T "registration"}}</th><th>{{index .T "user_agent_contact"}}</th><th>{{index .T "actions"}}</th></tr></thead>

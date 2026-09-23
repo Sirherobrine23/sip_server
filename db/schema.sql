@@ -95,3 +95,22 @@ CREATE TABLE IF NOT EXISTS audit_log (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS audit_log_created_idx ON audit_log(created_at DESC);
+
+-- Radio Garden catalog used by the interactive 603 AudioSocket service.
+-- `id` is intentionally numeric and stable: it is the ID users enter on a
+-- telephone keypad. `garden_id` is the opaque upstream Radio Garden channel ID.
+CREATE TABLE IF NOT EXISTS radio_stations (
+    id BIGSERIAL PRIMARY KEY,
+    garden_id VARCHAR(64) NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    subtitle TEXT NOT NULL DEFAULT '',
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    is_default BOOLEAN NOT NULL DEFAULT FALSE,
+    source_query TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS radio_stations_one_default_idx
+    ON radio_stations ((is_default)) WHERE is_default;
+CREATE INDEX IF NOT EXISTS radio_stations_enabled_idx
+    ON radio_stations (enabled, id);

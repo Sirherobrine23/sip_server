@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="{{.Lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>{{index .T "radio_admin_title"}} - VoIP Lab</title>
+<style>{{template "css"}}</style>
+</head>
+<body>
+<header>
+  <div><h1>{{index .T "radio_admin_title"}}</h1><div>{{.Session.Username}}</div></div>
+  <nav>
+    <div class="language" aria-label="{{index .T "language"}}">
+      <a href="/language?lang=pt-BR&next=/admin/radios" {{if eq .Lang "pt-BR"}}aria-current="page" class="selected"{{end}}>PT-BR</a>
+      <span>·</span>
+      <a href="/language?lang=en-US&next=/admin/radios" {{if eq .Lang "en-US"}}aria-current="page" class="selected"{{end}}>EN-US</a>
+    </div>
+    <a href="/radios">{{index .T "radio_list"}}</a>
+    <a href="/admin">{{index .T "admin"}}</a>
+    <a href="/">{{index .T "back_my_voip"}}</a>
+  </nav>
+</header>
+
+{{if .Message}}<div class="card warn">{{.Message}}</div>{{end}}
+
+<h2>{{index .T "radio_search"}}</h2>
+<div class="card">
+<form method="post" action="/admin/radios/import" class="call-form">
+  <label>{{index .T "radio_search_query"}} <input name="query" required placeholder="São Paulo"></label>
+  <label>{{index .T "radio_import_limit"}} <input name="limit" type="number" min="1" max="50" value="10" style="width:5rem"></label>
+  <button>{{index .T "radio_import"}}</button>
+</form>
+</div>
+
+<table>
+<thead><tr><th>{{index .T "radio_id"}}</th><th>{{index .T "radio_station"}}</th><th>{{index .T "radio_place"}}</th><th>Radio Garden</th><th>{{index .T "status"}}</th><th>{{index .T "actions"}}</th></tr></thead>
+<tbody>
+{{range .Radios}}
+<tr>
+  <td><code>{{.ID}}</code></td>
+  <td><strong>{{.Title}}</strong>{{if .Default}}<br><span class="ok">★ {{index $.T "radio_default"}}</span>{{end}}</td>
+  <td>{{.Subtitle}}</td>
+  <td><code>{{.GardenID}}</code></td>
+  <td>{{if .Enabled}}<span class="ok">{{index $.T "active"}}</span>{{else}}<span class="off">{{index $.T "disabled"}}</span>{{end}}</td>
+  <td><div class="actions">
+    {{if and .Enabled (not .Default)}}<form method="post" action="/admin/radios/{{.ID}}/default"><button>{{index $.T "radio_set_default"}}</button></form>{{end}}
+    <form method="post" action="/admin/radios/{{.ID}}/toggle"><button>{{if .Enabled}}{{index $.T "radio_disable"}}{{else}}{{index $.T "radio_enable"}}{{end}}</button></form>
+    <form method="post" action="/admin/radios/{{.ID}}/delete"><button class="danger">{{index $.T "radio_delete"}}</button></form>
+  </div></td>
+</tr>
+{{else}}
+<tr><td colspan="6">{{index .T "radio_none"}}</td></tr>
+{{end}}
+</tbody>
+</table>
+</body>
+</html>

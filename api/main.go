@@ -31,23 +31,28 @@ import (
 )
 
 type config struct {
-	Listen            string
-	WebBaseURL        string
-	GiteaPublicURL    string
-	GiteaInternalURL  string
-	OAuthClientID     string
-	OAuthClientSecret string
-	VoIPDatabaseURL   string
-	GiteaDatabaseURL  string
-	SIPDomain         string
-	NumberPrefix      string
-	DefaultUserLimit  int
-	SyncInterval      time.Duration
-	AdminIDs          map[int64]bool
-	AsteriskAMIAddr   string
-	AsteriskAMIUser   string
-	AsteriskAMIPass   string
-	OpenSIPSInternal  string
+	Listen                string
+	WebBaseURL            string
+	GiteaPublicURL        string
+	GiteaInternalURL      string
+	OAuthClientID         string
+	OAuthClientSecret     string
+	VoIPDatabaseURL       string
+	GiteaDatabaseURL      string
+	SIPDomain             string
+	NumberPrefix          string
+	DefaultUserLimit      int
+	SyncInterval          time.Duration
+	AdminIDs              map[int64]bool
+	AsteriskAMIAddr       string
+	AsteriskAMIUser       string
+	AsteriskAMIPass       string
+	OpenSIPSInternal      string
+	RadioAudioListen      string
+	RadioAudioAllowedCIDR string
+	RadioGardenAPIBase    string
+	RadioGardenUserAgent  string
+	RadioGardenSeedQuery  string
 }
 
 type app struct {
@@ -216,6 +221,31 @@ var translations = map[string]map[string]string{
 		"download_bundle":        "Baixar pacote OpenWrt",
 		"download_template":      "Baixar template sem segredo",
 		"openwrt_ready":          "Pacote pronto para /etc/asterisk",
+		"test_channels":          "Canais de teste",
+		"test_channels_help":     "Disque estes ramais a partir de qualquer telefone registrado.",
+		"test_echo":              "Echo de áudio",
+		"test_tone":              "Tom de áudio",
+		"test_dtmf":              "Leitura de DTMF",
+		"test_radio":             "Radio Garden interativo",
+		"test_radio_help":        "No 603 a rádio padrão começa automaticamente. Digite o ID de uma rádio e # (ou aguarde 1,5 s) para trocar; * volta para a rádio padrão.",
+		"radio_list":             "Rádios / IDs",
+		"radio_list_title":       "Rádios disponíveis",
+		"radio_list_help":        "Durante a chamada para 603, digite o ID da rádio e #. Também é possível aguardar 1,5 segundo após o último dígito. Pressione * para voltar à rádio padrão.",
+		"radio_id":               "ID",
+		"radio_station":          "Estação",
+		"radio_place":            "Local",
+		"radio_default":          "padrão",
+		"radio_admin":            "Rádios",
+		"radio_admin_title":      "Administração de rádios",
+		"radio_search":           "Buscar/importar do Radio Garden",
+		"radio_search_query":     "Busca",
+		"radio_import_limit":     "Quantidade",
+		"radio_import":           "Importar",
+		"radio_set_default":      "Definir padrão",
+		"radio_enable":           "Ativar",
+		"radio_disable":          "Desativar",
+		"radio_delete":           "Excluir",
+		"radio_none":             "Nenhuma rádio cadastrada. Um administrador pode importar estações do Radio Garden.",
 	},
 	"en-US": {
 		"admin":                  "Admin",
@@ -286,6 +316,31 @@ var translations = map[string]map[string]string{
 		"download_bundle":        "Download OpenWrt bundle",
 		"download_template":      "Download template without secret",
 		"openwrt_ready":          "Bundle ready for /etc/asterisk",
+		"test_channels":          "Test channels",
+		"test_channels_help":     "Dial these extensions from any registered phone.",
+		"test_echo":              "Audio echo",
+		"test_tone":              "Audio tone",
+		"test_dtmf":              "DTMF readback",
+		"test_radio":             "Interactive Radio Garden",
+		"test_radio_help":        "On 603 the default station starts automatically. Enter a radio ID and # (or wait 1.5 s) to switch; * returns to the default station.",
+		"radio_list":             "Radios / IDs",
+		"radio_list_title":       "Available radios",
+		"radio_list_help":        "While on extension 603, enter the radio ID followed by #. You may also wait 1.5 seconds after the last digit. Press * to return to the default radio.",
+		"radio_id":               "ID",
+		"radio_station":          "Station",
+		"radio_place":            "Location",
+		"radio_default":          "default",
+		"radio_admin":            "Radios",
+		"radio_admin_title":      "Radio administration",
+		"radio_search":           "Search/import from Radio Garden",
+		"radio_search_query":     "Search",
+		"radio_import_limit":     "Count",
+		"radio_import":           "Import",
+		"radio_set_default":      "Set default",
+		"radio_enable":           "Enable",
+		"radio_disable":          "Disable",
+		"radio_delete":           "Delete",
+		"radio_none":             "No radios are configured. An administrator can import stations from Radio Garden.",
 	},
 }
 
@@ -360,23 +415,28 @@ func loadConfig() (config, error) {
 		admins[id] = true
 	}
 	c := config{
-		Listen:            getenv("VOIP_LISTEN", ":8080"),
-		WebBaseURL:        strings.TrimRight(getenv("VOIP_WEB_BASE_URL", ""), "/"),
-		GiteaPublicURL:    strings.TrimRight(getenv("GITEA_PUBLIC_BASE_URL", ""), "/"),
-		GiteaInternalURL:  strings.TrimRight(getenv("GITEA_INTERNAL_BASE_URL", ""), "/"),
-		OAuthClientID:     getenv("VOIP_GITEA_OAUTH_CLIENT_ID", ""),
-		OAuthClientSecret: getenv("VOIP_GITEA_OAUTH_CLIENT_SECRET", ""),
-		VoIPDatabaseURL:   getenv("VOIP_DATABASE_URL", ""),
-		GiteaDatabaseURL:  getenv("GITEA_DATABASE_URL", ""),
-		SIPDomain:         getenv("VOIP_SIP_DOMAIN", ""),
-		NumberPrefix:      getenv("VOIP_NUMBER_PREFIX", "11"),
-		DefaultUserLimit:  defLimit,
-		SyncInterval:      syncInterval,
-		AdminIDs:          admins,
-		AsteriskAMIAddr:   getenv("VOIP_ASTERISK_AMI_ADDR", "asterisk:5038"),
-		AsteriskAMIUser:   getenv("VOIP_ASTERISK_AMI_USER", ""),
-		AsteriskAMIPass:   getenv("VOIP_ASTERISK_AMI_PASS", ""),
-		OpenSIPSInternal:  getenv("VOIP_OPENSIPS_INTERNAL_ADDR", "10.4.0.21:5060"),
+		Listen:                getenv("VOIP_LISTEN", ":8080"),
+		WebBaseURL:            strings.TrimRight(getenv("VOIP_WEB_BASE_URL", ""), "/"),
+		GiteaPublicURL:        strings.TrimRight(getenv("GITEA_PUBLIC_BASE_URL", ""), "/"),
+		GiteaInternalURL:      strings.TrimRight(getenv("GITEA_INTERNAL_BASE_URL", ""), "/"),
+		OAuthClientID:         getenv("VOIP_GITEA_OAUTH_CLIENT_ID", ""),
+		OAuthClientSecret:     getenv("VOIP_GITEA_OAUTH_CLIENT_SECRET", ""),
+		VoIPDatabaseURL:       getenv("VOIP_DATABASE_URL", ""),
+		GiteaDatabaseURL:      getenv("GITEA_DATABASE_URL", ""),
+		SIPDomain:             getenv("VOIP_SIP_DOMAIN", ""),
+		NumberPrefix:          getenv("VOIP_NUMBER_PREFIX", "11"),
+		DefaultUserLimit:      defLimit,
+		SyncInterval:          syncInterval,
+		AdminIDs:              admins,
+		AsteriskAMIAddr:       getenv("VOIP_ASTERISK_AMI_ADDR", "asterisk:5038"),
+		AsteriskAMIUser:       getenv("VOIP_ASTERISK_AMI_USER", ""),
+		AsteriskAMIPass:       getenv("VOIP_ASTERISK_AMI_PASS", ""),
+		OpenSIPSInternal:      getenv("VOIP_OPENSIPS_INTERNAL_ADDR", "10.4.0.21:5060"),
+		RadioAudioListen:      getenv("VOIP_RADIO_AUDIO_LISTEN", ":9019"),
+		RadioAudioAllowedCIDR: getenv("VOIP_RADIO_AUDIO_ALLOWED_CIDR", "10.4.0.25/32"),
+		RadioGardenAPIBase:    strings.TrimRight(getenv("VOIP_RADIO_GARDEN_API_BASE", "https://radio.garden/api"), "/"),
+		RadioGardenUserAgent:  getenv("VOIP_RADIO_GARDEN_USER_AGENT", "Mozilla/5.0 RadioGarden-VoIP-Lab/1.0"),
+		RadioGardenSeedQuery:  getenv("VOIP_RADIO_SEED_QUERY", "São Paulo"),
 	}
 	for name, value := range map[string]string{
 		"VOIP_WEB_BASE_URL":              c.WebBaseURL,
@@ -396,6 +456,12 @@ func loadConfig() (config, error) {
 	}
 	if _, _, err := net.SplitHostPort(c.AsteriskAMIAddr); err != nil {
 		return config{}, fmt.Errorf("invalid VOIP_ASTERISK_AMI_ADDR: %w", err)
+	}
+	if _, _, err := net.SplitHostPort(c.RadioAudioListen); err != nil {
+		return config{}, fmt.Errorf("invalid VOIP_RADIO_AUDIO_LISTEN: %w", err)
+	}
+	if _, err := parseCIDRList(c.RadioAudioAllowedCIDR); err != nil {
+		return config{}, fmt.Errorf("invalid VOIP_RADIO_AUDIO_ALLOWED_CIDR: %w", err)
 	}
 	for name, value := range map[string]string{
 		"VOIP_ASTERISK_AMI_USER":      c.AsteriskAMIUser,
@@ -1341,7 +1407,7 @@ Install
    asterisk -rx 'pjsip show registrations'
    asterisk -rx 'pjsip show endpoint voip-out'
 
-7. Pick up the analog phone and dial 9600 for a local FXS/PCM echo test, then dial 600 for the server-side echo test.
+7. Pick up the analog phone and dial 9600 for a local FXS/PCM echo test, 600 for the server-side echo test, or 603 for the interactive Radio Garden test.
 `, number, domain, port, line, strings.ToUpper(country), secretNoteEN)
 	}
 	return fmt.Sprintf(`VoIP Lab - OpenWrt / Asterisk
@@ -1379,7 +1445,7 @@ Instalação
    asterisk -rx 'pjsip show registrations'
    asterisk -rx 'pjsip show endpoint voip-out'
 
-7. Tire o telefone analógico do gancho e disque 9600 para echo local FXS/PCM; depois disque 600 para o echo do servidor.
+7. Tire o telefone analógico do gancho e disque 9600 para echo local FXS/PCM; disque 600 para o echo do servidor ou 603 para o teste interativo do Radio Garden.
 `, number, domain, port, line, strings.ToUpper(country), secretNotePT)
 }
 
@@ -1723,6 +1789,19 @@ func main() {
 		log.Fatalf("initial Gitea sync: %v", err)
 	}
 	go a.syncLoop(ctx)
+	if err := a.ensureRadioCatalog(ctx); err != nil {
+		log.Printf("Radio Garden catalog initialization: %v", err)
+	}
+	radioListener, err := net.Listen("tcp", cfg.RadioAudioListen)
+	if err != nil {
+		log.Fatalf("radio AudioSocket listen: %v", err)
+	}
+	defer radioListener.Close()
+	go func() {
+		if err := a.serveAudioSocket(radioListener); err != nil {
+			log.Printf("radio AudioSocket server stopped: %v", err)
+		}
+	}()
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", a.health)
@@ -1739,9 +1818,16 @@ func main() {
 	mux.HandleFunc("GET /numbers/{id}/openwrt", a.withSession(a.openWrtPage))
 	mux.HandleFunc("POST /numbers/{id}/openwrt/download", a.postOnly(a.openWrtDownload))
 	mux.HandleFunc("POST /calls", a.postOnly(a.callNumber))
+	mux.HandleFunc("GET /radios", a.withSession(a.radiosPage))
+	mux.HandleFunc("GET /api/radios", a.withSession(a.radiosAPI))
 	mux.HandleFunc("GET /admin", a.withSession(a.admin))
 	mux.HandleFunc("POST /admin/limit", a.postOnly(a.adminLimit))
 	mux.HandleFunc("POST /admin/numbers", a.postOnly(a.adminCreate))
+	mux.HandleFunc("GET /admin/radios", a.withSession(a.radioAdminPage))
+	mux.HandleFunc("POST /admin/radios/import", a.postOnly(a.radioAdminImport))
+	mux.HandleFunc("POST /admin/radios/{id}/default", a.postOnly(a.radioAdminDefault))
+	mux.HandleFunc("POST /admin/radios/{id}/toggle", a.postOnly(a.radioAdminToggle))
+	mux.HandleFunc("POST /admin/radios/{id}/delete", a.postOnly(a.radioAdminDelete))
 
 	srv := &http.Server{Addr: cfg.Listen, Handler: securityHeaders(mux), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
 	log.Printf("voip-api listening on %s", cfg.Listen)

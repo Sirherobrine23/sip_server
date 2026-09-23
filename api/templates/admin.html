@@ -17,6 +17,7 @@ body{font-family:system-ui,sans-serif;max-width:1200px;margin:2rem auto;padding:
   </div>
 </div>
 <h1>{{index .T "admin_title"}}</h1>
+<p><a href="/admin/radios">{{index .T "radio_admin"}}</a> · <a href="/radios">{{index .T "radio_list"}}</a></p>
 <table><thead><tr><th>{{index .T "gitea"}}</th><th>{{index .T "status"}}</th><th>{{index .T "numbers"}}</th><th>{{index .T "online"}}</th><th>{{index .T "limit"}}</th><th>{{index .T "actions"}}</th></tr></thead><tbody>
 {{$root := .}}
 {{range .Users}}<tr><td>{{.Username}} (#{{.UserID}})</td><td>{{if and .Active (not .Prohibited)}}<span class="ok">{{index $root.T "active"}}</span>{{else}}<span class="off">{{index $root.T "blocked"}}</span>{{end}}</td><td>{{.NumberCount}}</td><td>{{.Registered}}</td><td><form method="post" action="/admin/limit"><input type="hidden" name="uid" value="{{.UserID}}"><input name="limit" type="number" min="0" max="100" value="{{.Limit}}" style="width:5rem"><button>{{index $root.T "save"}}</button></form></td><td><form method="post" action="/admin/numbers"><input type="hidden" name="uid" value="{{.UserID}}"><button>{{index $root.T "add_number"}}</button></form></td></tr>{{end}}

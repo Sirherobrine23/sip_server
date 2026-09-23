@@ -125,7 +125,40 @@ Internal application extensions routed to the non-public Asterisk container:
 - `600`: audio echo;
 - `601`: tone test;
 - `602`: DTMF collection/readback;
-- `603..609`: reserved.
+- `603`: interactive Radio Garden live-radio test;
+- `604..609`: reserved.
+
+### Radio Garden test (`603`)
+
+Extension `603` is backed by the `voip-api` service through Asterisk
+AudioSocket. The API keeps a persistent Radio Garden catalog in PostgreSQL.
+Each station receives a stable numeric local ID which can be entered from a
+telephone keypad. One enabled station is marked as the default.
+
+When a call reaches `603`, Asterisk generates a UUID and connects the channel to
+`voip-api:9019` using `AudioSocket()`. The API immediately starts the default
+station, launches `ffmpeg` to decode the Radio Garden stream to 8 kHz mono signed
+linear PCM, and sends it back on the same AudioSocket connection. AudioSocket
+also carries DTMF frames, so station selection does not require leaving the audio
+application.
+
+DTMF controls:
+
+- enter a numeric station ID and press `#` to switch immediately;
+- alternatively, stop typing for 1.5 seconds and the accumulated ID is applied;
+- `*` clears the input and returns to the configured default station;
+- hanging up terminates the per-call `ffmpeg` process.
+
+The authenticated portal exposes `/radios` (and JSON `/api/radios`) with the
+current ID/name/location mapping. Administrators use `/admin/radios` to search
+and import Radio Garden results, enable/disable entries, delete entries, and set
+the default station. On an empty database the API attempts to seed up to ten
+results using `VOIP_RADIO_SEED_QUERY` (default: `São Paulo`) and marks the first
+enabled result as default.
+
+The AudioSocket listener is private to the Docker network and by default accepts
+only `10.4.0.25/32`, the central Asterisk container. Radio Garden's API is
+unofficial/undocumented and may change; this remains a lab/test feature.
 
 ## Web click-to-call and user directory
 

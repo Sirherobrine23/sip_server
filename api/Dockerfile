@@ -5,9 +5,13 @@ RUN go mod download
 COPY ./ ./
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/voip-api .
 
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /out/voip-api /app/voip-api
 COPY templates /app/templates
-EXPOSE 8080
+USER 65532:65532
+EXPOSE 8080 9019
 ENTRYPOINT ["/app/voip-api"]
