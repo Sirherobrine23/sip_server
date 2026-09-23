@@ -25,11 +25,20 @@
   <p><strong>603</strong> · <code>ID#</code> · <code>*</code> → {{index .T "radio_default"}}</p>
 </div>
 
+<div class="card">
+  <strong>{{index .T "radio_local_search"}}</strong>
+  <p class="muted">{{index .T "radio_local_search_help"}}</p>
+  <form method="get" action="/radios" class="call-form" id="local-radio-search-form">
+    <input name="q" id="local-radio-search-input" value="{{.Query}}" placeholder="{{index .T "radio_search_query"}}" style="min-width:20rem;flex:1">
+    <button>{{index .T "radio_search_button"}}</button>
+  </form>
+</div>
+
 <table>
 <thead><tr><th>{{index .T "radio_id"}}</th><th>{{index .T "radio_station"}}</th><th>{{index .T "radio_place"}}</th><th></th></tr></thead>
 <tbody>
 {{range .Radios}}
-<tr>
+<tr class="radio-row" data-radio-search="{{.ID}} {{.Title}} {{.Subtitle}} {{.GardenID}}">
   <td><code>{{.ID}}</code></td>
   <td><strong>{{.Title}}</strong></td>
   <td>{{.Subtitle}}</td>
@@ -40,5 +49,27 @@
 {{end}}
 </tbody>
 </table>
+
+<script>
+(() => {
+  const form = document.getElementById('local-radio-search-form');
+  const input = document.getElementById('local-radio-search-input');
+  const rows = Array.from(document.querySelectorAll('.radio-row'));
+  if (!form || !input) return;
+  function apply() {
+    const q = input.value.trim().toLocaleLowerCase();
+    for (const row of rows) {
+      const haystack = (row.dataset.radioSearch || '').toLocaleLowerCase();
+      row.style.display = !q || haystack.includes(q) ? '' : 'none';
+    }
+    const u = new URL(location.href);
+    if (q) u.searchParams.set('q', input.value.trim()); else u.searchParams.delete('q');
+    history.replaceState(null, '', u);
+  }
+  form.addEventListener('submit', (event) => { event.preventDefault(); apply(); });
+  input.addEventListener('input', apply);
+  apply();
+})();
+</script>
 </body>
 </html>

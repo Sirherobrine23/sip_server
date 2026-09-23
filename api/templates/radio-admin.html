@@ -25,13 +25,27 @@
 
 <h2>{{index .T "radio_search"}}</h2>
 <div class="card">
-<form method="post" action="/admin/radios/import" class="call-form">
-  <label>{{index .T "radio_search_query"}} <input name="query" required placeholder="São Paulo"></label>
-  <label>{{index .T "radio_import_limit"}} <input name="limit" type="number" min="1" max="50" value="10" style="width:5rem"></label>
-  <button>{{index .T "radio_import"}}</button>
-</form>
+  <p class="muted">{{index .T "radio_search_help"}}</p>
+  <form method="get" action="/admin/radios" class="call-form" id="radio-search-form">
+    <input name="q" id="radio-search-input" value="{{.Query}}" required placeholder="{{index .T "radio_search_query"}}" style="min-width:20rem;flex:1" autocomplete="off">
+    <button>{{index .T "radio_search_button"}}</button>
+  </form>
+  <div id="radio-search-status" class="muted" aria-live="polite"></div>
 </div>
 
+<div id="radio-search-results"
+     data-add-label="{{index .T "radio_add"}}"
+     data-added-label="{{index .T "radio_added"}}"
+     data-empty-label="{{index .T "radio_no_results"}}"
+     style="display:none">
+<h2>{{index .T "radio_search_results"}}</h2>
+<table>
+<thead><tr><th>{{index .T "radio_garden_id"}}</th><th>{{index .T "radio_station"}}</th><th>{{index .T "radio_place"}}</th><th>{{index .T "actions"}}</th></tr></thead>
+<tbody id="radio-search-body"></tbody>
+</table>
+</div>
+
+<h2>{{index .T "radio_list_title"}}</h2>
 <table>
 <thead><tr><th>{{index .T "radio_id"}}</th><th>{{index .T "radio_station"}}</th><th>{{index .T "radio_place"}}</th><th>Radio Garden</th><th>{{index .T "status"}}</th><th>{{index .T "actions"}}</th></tr></thead>
 <tbody>
@@ -53,5 +67,140 @@
 {{end}}
 </tbody>
 </table>
+
+<script>
+(() => {
+  const form = document.getElementById('radio-search-form');
+  const input = document.getElementById('radio-search-input');
+  const status = document.getElementById('radio-search-status');
+  const results = document.getElementById('radio-search-results');
+  const body = document.getElementById('radio-search-body');
+  if (!form || !input || !status || !results || !body) return;
+
+  const addLabel = results.dataset.addLabel || 'Add';
+  const addedLabel = results.dataset.addedLabel || 'Added';
+  const emptyLabel = results.dataset.emptyLabel || 'No results';
+  let timer = null;
+  let controller = null;
+  let lastQuery = '';
+
+  function td(text) {
+    const el = document.createElement('td');
+    el.textContent = text || '';
+    return el;
+  }
+
+  function render(q, data) {
+    body.replaceChildren();
+    const items = Array.isArray(data.candidates) ? data.candidates : [];
+    results.style.display = 'block';
+    if (data.error) {
+      status.textContent = data.error;
+      return;
+    }
+    status.textContent = '';
+    if (!items.length) {
+      const tr = document.createElement('tr');
+      const cell = td(emptyLabel);
+      cell.colSpan = 4;
+      tr.appendChild(cell);
+      body.appendChild(tr);
+      return;
+    }
+    for (const item of items) {
+      const tr = document.createElement('tr');
+      const idCell = document.createElement('td');
+      const code = document.createElement('code');
+      code.textContent = item.garden_id || '';
+      idCell.appendChild(code);
+      tr.appendChild(idCell);
+
+      const titleCell = document.createElement('td');
+      const strong = document.createElement('strong');
+      strong.textContent = item.title || item.garden_id || '';
+      titleCell.appendChild(strong);
+      tr.appendChild(titleCell);
+      tr.appendChild(td(item.subtitle || ''));
+
+      const action = document.createElement('td');
+      if (item.local_id) {
+        const span = document.createElement('span');
+        span.className = 'ok';
+        span.textContent = `${addedLabel} · #${item.local_id}`;
+        action.appendChild(span);
+      } else {
+        const addForm = document.createElement('form');
+        addForm.method = 'post';
+        addForm.action = '/admin/radios/add';
+        for (const [name, value] of [
+          ['garden_id', item.garden_id || ''],
+          ['title', item.title || ''],
+          ['subtitle', item.subtitle || ''],
+          ['source_query', q],
+        ]) {
+          const hidden = document.createElement('input');
+          hidden.type = 'hidden';
+          hidden.name = name;
+          hidden.value = value;
+          addForm.appendChild(hidden);
+        }
+        const button = document.createElement('button');
+        button.textContent = addLabel;
+        addForm.appendChild(button);
+        action.appendChild(addForm);
+      }
+      tr.appendChild(action);
+      body.appendChild(tr);
+    }
+  }
+
+  async function search() {
+    const q = input.value.trim();
+    if (q.length < 3) {
+      lastQuery = '';
+      if (controller) controller.abort();
+      status.textContent = '';
+      results.style.display = 'none';
+      const u = new URL(location.href);
+      u.searchParams.delete('q');
+      history.replaceState(null, '', u);
+      return;
+    }
+    if (q === lastQuery) return;
+    lastQuery = q;
+    if (controller) controller.abort();
+    controller = new AbortController();
+    status.textContent = '…';
+    const u = new URL(location.href);
+    u.searchParams.set('q', q);
+    history.replaceState(null, '', u);
+    try {
+      const response = await fetch('/admin/radios/search?q=' + encodeURIComponent(q), {
+        credentials: 'same-origin',
+        signal: controller.signal,
+        headers: {'Accept': 'application/json'},
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      if (input.value.trim() === q) render(q, data);
+    } catch (err) {
+      if (err.name !== 'AbortError' && input.value.trim() === q) {
+        status.textContent = err.message || String(err);
+      }
+    }
+  }
+
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    lastQuery = '';
+    search();
+  });
+  input.addEventListener('input', () => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(search, 650);
+  });
+  if (input.value.trim().length >= 3) search();
+})();
+</script>
 </body>
 </html>

@@ -130,35 +130,46 @@ Internal application extensions routed to the non-public Asterisk container:
 
 ### Radio Garden test (`603`)
 
-Extension `603` is backed by the `voip-api` service through Asterisk
-AudioSocket. The API keeps a persistent Radio Garden catalog in PostgreSQL.
-Each station receives a stable numeric local ID which can be entered from a
-telephone keypad. One enabled station is marked as the default.
+Extension `603` is backed by `voip-api` through Asterisk `chan_websocket`.
+Asterisk 22.11 creates a per-call media WebSocket to
+`ws://voip-api:8080/radio-media`; the connection stays private to the Docker
+network and is CIDR-restricted to the central Asterisk addresses.
 
-When a call reaches `603`, Asterisk generates a UUID and connects the channel to
-`voip-api:9019` using `AudioSocket()`. The API immediately starts the default
-station, launches `ffmpeg` to decode the Radio Garden stream to 8 kHz mono signed
-linear PCM, and sends it back on the same AudioSocket connection. AudioSocket
-also carries DTMF frames, so station selection does not require leaving the audio
-application.
+Unlike the older `AudioSocket()` implementation, `chan_websocket` owns media
+framing/timing, generates silence if the upstream radio temporarily starves, and
+reports DTMF as control events.  The API can therefore send decoded radio data
+in network-sized bursts without reproducing those bursts as audible stutter. On
+a station change the API sends `FLUSH_MEDIA` before starting the new ffmpeg
+process, so queued audio from the previous station is discarded immediately.
 
-DTMF controls:
+The WebSocket codec is selected from the already-negotiated caller channel. The
+OpenSIPS-facing Asterisk endpoint currently offers `g722,alaw,ulaw`: G.722 calls
+are fed from a 16 kHz Radio Garden decode path, while legacy G.711 calls use the
+matching 8 kHz A-law or mu-law path. Stock endpoints that only offer G.711 keep
+working; wideband-capable endpoints can use G.722 without changing extension
+603. Opus is intentionally not enabled yet because it requires packet-aware
+passthrough handling rather than the byte-stream framing used for G.711/G.722.
+
+Each station receives a stable numeric local ID. DTMF controls are:
 
 - enter a numeric station ID and press `#` to switch immediately;
-- alternatively, stop typing for 1.5 seconds and the accumulated ID is applied;
+- alternatively, stop typing for about 0.9 seconds and the accumulated ID is applied;
 - `*` clears the input and returns to the configured default station;
-- hanging up terminates the per-call `ffmpeg` process.
+- hanging up terminates the per-call ffmpeg process.
 
 The authenticated portal exposes `/radios` (and JSON `/api/radios`) with the
-current ID/name/location mapping. Administrators use `/admin/radios` to search
-and import Radio Garden results, enable/disable entries, delete entries, and set
-the default station. On an empty database the API attempts to seed up to ten
-results using `VOIP_RADIO_SEED_QUERY` (default: `São Paulo`) and marks the first
-enabled result as default.
+current ID/name/location mapping. The local search submits automatically shortly
+after typing and never contacts Radio Garden.
 
-The AudioSocket listener is private to the Docker network and by default accepts
-only `10.4.0.25/32`, the central Asterisk container. Radio Garden's API is
-unofficial/undocumented and may change; this remains a lab/test feature.
+Administrators use `/admin/radios` to search the live Radio Garden catalog. The
+search runs automatically over a small JSON endpoint after a 650 ms debounce once at least three characters
+have been entered; previous browser requests are cancelled as the query changes. The server coalesces identical in-flight searches, caches
+positive results for 10 minutes and negative results for 90 seconds, and globally
+spaces upstream Radio Garden requests by at least one second. A search only
+previews matching stations; a station is persisted only after **Add** is selected.
+On an empty database the API seeds one result using `VOIP_RADIO_SEED_QUERY`
+(default: `São Paulo`). Radio Garden's API remains unofficial/undocumented and
+may change, so this remains a lab/test feature.
 
 ## Web click-to-call and user directory
 

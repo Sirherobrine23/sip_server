@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -34,14 +35,18 @@ type radiosData struct {
 	Lang    string
 	T       map[string]string
 	Radios  []radioStation
+	Query   string
 }
 
 type radioAdminData struct {
-	Session session
-	Lang    string
-	T       map[string]string
-	Radios  []radioStation
-	Message string
+	Session     session
+	Lang        string
+	T           map[string]string
+	Radios      []radioStation
+	Message     string
+	Query       string
+	Candidates  []radioCandidate
+	SearchError string
 }
 
 type radioGardenChannelPage struct {
@@ -78,9 +83,170 @@ type radioGardenSearchResponse struct {
 }
 
 type radioCandidate struct {
-	GardenID string
-	Title    string
-	Subtitle string
+	GardenID string `json:"garden_id"`
+	Title    string `json:"title"`
+	Subtitle string `json:"subtitle"`
+	LocalID  int64  `json:"local_id,omitempty"`
+}
+
+const (
+	radioSearchCacheTTL      = 10 * time.Minute
+	radioSearchNegativeTTL   = 90 * time.Second
+	radioSearchMinInterval   = 1 * time.Second
+	radioSearchCacheMaxItems = 256
+)
+
+type radioSearchCacheEntry struct {
+	results []radioCandidate
+	errText string
+	expires time.Time
+}
+
+type radioSearchCall struct {
+	done    chan struct{}
+	results []radioCandidate
+	err     error
+}
+
+type radioSearchState struct {
+	mu          sync.Mutex
+	cache       map[string]radioSearchCacheEntry
+	inflight    map[string]*radioSearchCall
+	upstreamMu  sync.Mutex
+	lastRequest time.Time
+}
+
+var rgSearchState = radioSearchState{
+	cache:    make(map[string]radioSearchCacheEntry),
+	inflight: make(map[string]*radioSearchCall),
+}
+
+func normalizeRadioSearchQuery(query string) string {
+	return strings.ToLower(strings.Join(strings.Fields(strings.TrimSpace(query)), " "))
+}
+
+func cloneRadioCandidates(in []radioCandidate, limit int) []radioCandidate {
+	if limit <= 0 || limit > len(in) {
+		limit = len(in)
+	}
+	out := make([]radioCandidate, limit)
+	copy(out, in[:limit])
+	return out
+}
+
+// searchRadioGardenCached coalesces identical concurrent searches, caches both
+// positive and short-lived negative results, and globally spaces upstream calls.
+// This lets the UI search as the user types without turning Radio Garden's
+// undocumented API into a request-per-keystroke dependency.
+func (a *app) searchRadioGardenCached(ctx context.Context, query string, limit int) ([]radioCandidate, error) {
+	query = strings.TrimSpace(query)
+	key := normalizeRadioSearchQuery(query)
+	if key == "" {
+		return nil, errors.New("empty search query")
+	}
+	if limit < 1 {
+		limit = 10
+	}
+	if limit > 50 {
+		limit = 50
+	}
+
+	now := time.Now()
+	rgSearchState.mu.Lock()
+	if entry, ok := rgSearchState.cache[key]; ok && now.Before(entry.expires) {
+		rgSearchState.mu.Unlock()
+		if entry.errText != "" {
+			return nil, errors.New(entry.errText)
+		}
+		return cloneRadioCandidates(entry.results, limit), nil
+	}
+	if call, ok := rgSearchState.inflight[key]; ok {
+		rgSearchState.mu.Unlock()
+		select {
+		case <-call.done:
+			if call.err != nil {
+				return nil, call.err
+			}
+			return cloneRadioCandidates(call.results, limit), nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	call := &radioSearchCall{done: make(chan struct{})}
+	rgSearchState.inflight[key] = call
+	rgSearchState.mu.Unlock()
+
+	// Serialize upstream searches and leave a minimum gap between them. The
+	// cache and inflight coalescing happen before this lock, so repeated typing
+	// of the same query almost never reaches this point.
+	rgSearchState.upstreamMu.Lock()
+	wait := time.Until(rgSearchState.lastRequest.Add(radioSearchMinInterval))
+	if wait > 0 {
+		timer := time.NewTimer(wait)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			rgSearchState.upstreamMu.Unlock()
+			rgSearchState.mu.Lock()
+			call.err = ctx.Err()
+			delete(rgSearchState.inflight, key)
+			close(call.done)
+			rgSearchState.mu.Unlock()
+			return nil, ctx.Err()
+		}
+	}
+	results, err := a.searchRadioGarden(ctx, query, 50)
+	rgSearchState.lastRequest = time.Now()
+	rgSearchState.upstreamMu.Unlock()
+
+	rgSearchState.mu.Lock()
+	call.results = cloneRadioCandidates(results, len(results))
+	call.err = err
+	ttl := radioSearchCacheTTL
+	errText := ""
+	if err != nil {
+		ttl = radioSearchNegativeTTL
+		errText = err.Error()
+	}
+	cacheResult := err == nil || (!errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded))
+	if cacheResult {
+		rgSearchState.cache[key] = radioSearchCacheEntry{
+			results: cloneRadioCandidates(results, len(results)),
+			errText: errText,
+			expires: time.Now().Add(ttl),
+		}
+	}
+	if len(rgSearchState.cache) > radioSearchCacheMaxItems {
+		for cacheKey, entry := range rgSearchState.cache {
+			if time.Now().After(entry.expires) {
+				delete(rgSearchState.cache, cacheKey)
+			}
+		}
+		if len(rgSearchState.cache) > radioSearchCacheMaxItems {
+			// The cache is deliberately tiny; removing an arbitrary entry is
+			// enough to keep it bounded without another LRU dependency.
+			for cacheKey := range rgSearchState.cache {
+				if cacheKey != key {
+					delete(rgSearchState.cache, cacheKey)
+					break
+				}
+			}
+		}
+	}
+	delete(rgSearchState.inflight, key)
+	close(call.done)
+	rgSearchState.mu.Unlock()
+
+	if err != nil {
+		return nil, err
+	}
+	return cloneRadioCandidates(results, limit), nil
 }
 
 func validGardenID(id string) bool {
@@ -251,7 +417,7 @@ func (a *app) ensureRadioCatalog(ctx context.Context) error {
 	if count == 0 && strings.TrimSpace(a.cfg.RadioGardenSeedQuery) != "" {
 		seedCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
-		if _, err := a.importRadioSearch(seedCtx, a.cfg.RadioGardenSeedQuery, 10); err != nil {
+		if _, err := a.importRadioSearch(seedCtx, a.cfg.RadioGardenSeedQuery, 1); err != nil {
 			return fmt.Errorf("seed %q: %w", a.cfg.RadioGardenSeedQuery, err)
 		}
 	}
@@ -318,14 +484,30 @@ func (a *app) radioByID(ctx context.Context, id int64) (radioStation, error) {
 	return r, err
 }
 
+func filterRadios(radios []radioStation, query string) []radioStation {
+	query = strings.ToLower(strings.TrimSpace(query))
+	if query == "" {
+		return radios
+	}
+	out := make([]radioStation, 0, len(radios))
+	for _, station := range radios {
+		haystack := strings.ToLower(station.Title + "\n" + station.Subtitle + "\n" + station.GardenID + "\n" + strconv.FormatInt(station.ID, 10))
+		if strings.Contains(haystack, query) {
+			out = append(out, station)
+		}
+	}
+	return out
+}
+
 func (a *app) radiosPage(w http.ResponseWriter, r *http.Request, s session) {
 	radios, err := a.listRadios(r.Context(), false)
 	if err != nil {
 		http.Error(w, "database error", http.StatusInternalServerError)
 		return
 	}
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
 	lang, t := textFor(r)
-	if err := a.templates.ExecuteTemplate(w, "radios.html", radiosData{Session: s, Lang: lang, T: t, Radios: radios}); err != nil {
+	if err := a.templates.ExecuteTemplate(w, "radios.html", radiosData{Session: s, Lang: lang, T: t, Radios: radios, Query: query}); err != nil {
 		log.Printf("radios template: %v", err)
 	}
 }
@@ -351,12 +533,107 @@ func (a *app) radioAdminPage(w http.ResponseWriter, r *http.Request, s session) 
 		http.Error(w, "database error", http.StatusInternalServerError)
 		return
 	}
+
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
 	lang, t := textFor(r)
 	if err := a.templates.ExecuteTemplate(w, "radio-admin.html", radioAdminData{
 		Session: s, Lang: lang, T: t, Radios: radios, Message: r.URL.Query().Get("message"),
+		Query: query,
 	}); err != nil {
 		log.Printf("radio admin template: %v", err)
 	}
+}
+
+func (a *app) radioAdminSearchAPI(w http.ResponseWriter, r *http.Request, s session) {
+	if !s.IsAdmin {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	if len([]rune(query)) < 3 {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(map[string]any{"candidates": []radioCandidate{}})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	candidates, err := a.searchRadioGardenCached(ctx, query, 25)
+	if err == nil {
+		radios, listErr := a.listRadios(ctx, true)
+		if listErr != nil {
+			err = listErr
+		} else {
+			localIDs := make(map[string]int64, len(radios))
+			for _, station := range radios {
+				localIDs[station.GardenID] = station.ID
+			}
+			for i := range candidates {
+				candidates[i].LocalID = localIDs[candidates[i].GardenID]
+			}
+		}
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if err != nil {
+		_ = json.NewEncoder(w).Encode(map[string]any{"candidates": []radioCandidate{}, "error": err.Error()})
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"candidates": candidates})
+}
+
+func trimRadioField(value string, max int) string {
+	value = strings.TrimSpace(value)
+	if len(value) > max {
+		value = value[:max]
+	}
+	return value
+}
+
+func (a *app) radioAdminAdd(w http.ResponseWriter, r *http.Request, s session) {
+	if !s.IsAdmin {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+
+	gardenID := trimRadioField(r.FormValue("garden_id"), 64)
+	if !validGardenID(gardenID) {
+		http.Error(w, "invalid Radio Garden id", http.StatusBadRequest)
+		return
+	}
+	title := trimRadioField(r.FormValue("title"), 256)
+	if title == "" {
+		title = gardenID
+	}
+	subtitle := trimRadioField(r.FormValue("subtitle"), 512)
+	query := trimRadioField(r.FormValue("source_query"), 256)
+
+	var localID int64
+	err := a.voip.QueryRow(r.Context(), `
+		INSERT INTO radio_stations(garden_id,title,subtitle,source_query,updated_at)
+		VALUES($1,$2,$3,$4,now())
+		ON CONFLICT(garden_id) DO UPDATE SET
+			title=excluded.title,
+			subtitle=excluded.subtitle,
+			source_query=excluded.source_query,
+			updated_at=now()
+		RETURNING id`, gardenID, title, subtitle, query).Scan(&localID)
+	if err != nil {
+		http.Error(w, "database error", http.StatusInternalServerError)
+		return
+	}
+	if err := a.ensureRadioDefault(r.Context()); err != nil {
+		log.Printf("radio default reconcile: %v", err)
+	}
+	a.audit(r.Context(), s.UserID, "radio.add", "", 0, r, map[string]any{
+		"radio_id": localID, "garden_id": gardenID, "query": query,
+	})
+
+	path := "/admin/radios?message=" + url.QueryEscape(fmt.Sprintf("radio added as local ID %d", localID))
+	if query != "" {
+		path += "&q=" + url.QueryEscape(query)
+	}
+	http.Redirect(w, r, path, http.StatusSeeOther)
 }
 
 func (a *app) radioAdminImport(w http.ResponseWriter, r *http.Request, s session) {
