@@ -126,7 +126,9 @@ Internal application extensions routed to the non-public Asterisk container:
 - `601`: tone test;
 - `602`: DTMF collection/readback;
 - `603`: interactive Radio Garden live-radio test;
-- `604..609`: reserved.
+- `604`: 1004 Hz reference tone at 0 dBm0 for ten seconds (earpiece level);
+- `605`: record five seconds, then play it back (microphone level);
+- `606..609`: reserved.
 
 ### Radio Garden test (`603`)
 

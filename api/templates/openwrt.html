@@ -39,6 +39,7 @@ body{font-family:system-ui,sans-serif;max-width:900px;margin:2rem auto;padding:1
   <select id="country" name="country">
     <option value="br" {{if eq .Lang "pt-BR"}}selected{{end}}>Brasil (BR)</option>
     <option value="us" {{if eq .Lang "en-US"}}selected{{end}}>United States (US)</option>
+    <option value="in">India (IN)</option>
   </select>
 
   <label for="secret">{{index .T "sip_secret"}}</label>
