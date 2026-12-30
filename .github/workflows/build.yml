@@ -1,0 +1,136 @@
+name: Build and Push SIP Server Images
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      service:
+        description: "Service to build (all, db-init, opensips, rtpengine, asterisk, api)"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - db-init
+          - opensips
+          - rtpengine
+          - asterisk
+          - api
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+      has_changes: ${{ steps.set-matrix.outputs.has_changes }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Determine services to build
+        id: set-matrix
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_SERVICE: ${{ inputs.service }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+
+          services = [
+              {"name": "db-init", "context": "./db", "build_args": ""},
+              {"name": "opensips", "context": "./opensips", "build_args": "OPENSIPS_VERSION=3.6.9"},
+              {"name": "rtpengine", "context": "./rtpengine", "build_args": ""},
+              {"name": "asterisk", "context": "./asterisk", "build_args": "ASTERISK_VERSION=22.11.0"},
+              {"name": "api", "context": "./api", "build_args": ""},
+          ]
+          path_map = {
+              "db-init": "db/",
+              "opensips": "opensips/",
+              "rtpengine": "rtpengine/",
+              "asterisk": "asterisk/",
+              "api": "api/",
+          }
+
+          event = os.environ["EVENT_NAME"]
+          selected = []
+
+          if event == "workflow_dispatch":
+              target = os.environ.get("INPUT_SERVICE", "all")
+              selected = services if target == "all" else [s for s in services if s["name"] == target]
+          else:
+              before = os.environ.get("BEFORE_SHA", "")
+              if not before or set(before) == {"0"}:
+                  selected = services
+              else:
+                  res = subprocess.run(
+                      ["git", "diff", "--name-only", before, "HEAD"],
+                      capture_output=True, text=True
+                  )
+                  if res.returncode != 0:
+                      selected = services
+                  else:
+                      changed_files = [line.strip() for line in res.stdout.splitlines() if line.strip()]
+                      if any(f == ".github/workflows/build.yml" for f in changed_files):
+                          selected = services
+                      else:
+                          for s in services:
+                              prefix = path_map[s["name"]]
+                              if any(f.startswith(prefix) for f in changed_files):
+                                  selected.append(s)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"matrix={json.dumps({'include': selected})}\n")
+              out.write(f"has_changes={'true' if selected else 'false'}\n")
+          PY
+
+  build:
+    needs: changes
+    if: needs.changes.outputs.has_changes == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.changes.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/sip-${{ matrix.name }}
+          tags: |
+            type=raw,value=latest
+            type=sha,prefix=sha-
+
+      - name: Build and push ${{ matrix.name }}
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: ${{ matrix.build_args }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
