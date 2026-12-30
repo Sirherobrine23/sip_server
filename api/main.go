@@ -53,6 +53,9 @@ type config struct {
 	RadioGardenAPIBase    string
 	RadioGardenUserAgent  string
 	RadioGardenSeedQuery  string
+	SIPListen             string
+	SIPAdvertiseIP        string
+	RecordingsDir         string
 }
 
 type app struct {
@@ -60,6 +63,7 @@ type app struct {
 	voip      *pgxpool.Pool
 	gitea     *pgxpool.Pool
 	templates *template.Template
+	sipSrv    *sipAppServer
 }
 
 type session struct {
@@ -95,6 +99,7 @@ type homeData struct {
 	Lang            string
 	T               map[string]string
 	Numbers         []numberRow
+	Recordings      []recordingEntry
 	Directory       []directoryUser
 	Limit           int
 	HasOnlineSource bool
@@ -228,6 +233,17 @@ var translations = map[string]map[string]string{
 		"test_dtmf":               "Leitura de DTMF",
 		"test_radio":              "Radio Garden interativo",
 		"test_radio_help":         "No 603 a rádio padrão começa automaticamente. Digite o ID de uma rádio e # (ou aguarde 1,5 s) para trocar; * volta para a rádio padrão.",
+		"test_milliwatt":          "Tom de referência 1004 Hz (0 dBm0, 10 s)",
+		"test_record":             "Grava 5 segundos após o bip, reproduz e salva os últimos 5 áudios abaixo",
+		"recordings_title":        "Gravações do 605",
+		"recordings_help":         "As últimas 5 gravações por ramal ficam salvas em WAV para ouvir ou baixar.",
+		"no_recordings":           "Nenhuma gravação do 605 ainda.",
+		"download":                "Baixar WAV",
+		"codec":                   "Codec",
+		"date":                    "Data",
+		"size":                    "Tamanho",
+		"audio":                   "Áudio",
+		"recording_deleted":       "Gravação removida.",
 		"radio_list":              "Rádios / IDs",
 		"radio_list_title":        "Rádios disponíveis",
 		"radio_list_help":         "Durante a chamada para 603, digite o ID da rádio e #. Também é possível aguardar 1,5 segundo após o último dígito. Pressione * para voltar à rádio padrão.",
@@ -330,6 +346,17 @@ var translations = map[string]map[string]string{
 		"test_dtmf":               "DTMF readback",
 		"test_radio":              "Interactive Radio Garden",
 		"test_radio_help":         "On 603 the default station starts automatically. Enter a radio ID and # (or wait 1.5 s) to switch; * returns to the default station.",
+		"test_milliwatt":          "1004 Hz reference tone (0 dBm0, 10 s)",
+		"test_record":             "Records 5 seconds after the beep, plays it back, and keeps the last 5 WAVs below",
+		"recordings_title":        "605 Recordings",
+		"recordings_help":         "The last 5 recordings per number are saved as WAV for playback or download.",
+		"no_recordings":           "No 605 recordings yet.",
+		"download":                "Download WAV",
+		"codec":                   "Codec",
+		"date":                    "Date",
+		"size":                    "Size",
+		"audio":                   "Audio",
+		"recording_deleted":       "Recording deleted.",
 		"radio_list":              "Radios / IDs",
 		"radio_list_title":        "Available radios",
 		"radio_list_help":         "While on extension 603, enter the radio ID followed by #. You may also wait 1.5 seconds after the last digit. Press * to return to the default radio.",
@@ -451,6 +478,9 @@ func loadConfig() (config, error) {
 		RadioGardenAPIBase:    strings.TrimRight(getenv("VOIP_RADIO_GARDEN_API_BASE", "https://radio.garden/api"), "/"),
 		RadioGardenUserAgent:  getenv("VOIP_RADIO_GARDEN_USER_AGENT", "Mozilla/5.0 RadioGarden-VoIP-Lab/1.0"),
 		RadioGardenSeedQuery:  getenv("VOIP_RADIO_SEED_QUERY", "São Paulo"),
+		SIPListen:             getenv("VOIP_SIP_LISTEN", ":5060"),
+		SIPAdvertiseIP:        getenv("VOIP_SIP_ADVERTISE_IP", ""),
+		RecordingsDir:         getenv("VOIP_RECORDINGS_DIR", "/data/recordings"),
 	}
 	for name, value := range map[string]string{
 		"VOIP_WEB_BASE_URL":              c.WebBaseURL,
@@ -870,16 +900,10 @@ func (a *app) amiAction(ctx context.Context, action [][2]string) error {
 }
 
 func (a *app) originateTestCall(ctx context.Context, number string) error {
-	return a.amiAction(ctx, [][2]string{
-		{"Action", "Originate"},
-		{"ActionID", "web-test-" + strconv.FormatInt(time.Now().UnixNano(), 10)},
-		{"Channel", fmt.Sprintf("PJSIP/opensips/sip:%s@%s", number, a.cfg.OpenSIPSInternal)},
-		{"Application", "Echo"},
-		{"CallerID", `"VoIP Test" <600>`},
-		{"Timeout", "30000"},
-		{"Async", "true"},
-		{"Codecs", "alaw,ulaw"},
-	})
+	if a.sipSrv == nil {
+		return errors.New("SIP server not ready")
+	}
+	return a.sipSrv.originateTestCallViaSIP(number)
 }
 
 func (a *app) originateClickCall(ctx context.Context, source, target string) error {
@@ -1044,7 +1068,7 @@ func (a *app) home(w http.ResponseWriter, r *http.Request, s session) {
 	}
 	lang, t := textFor(r)
 	_ = a.templates.ExecuteTemplate(w, "home.html", homeData{
-		Session: s, Lang: lang, T: t, Numbers: numbers, Directory: directory,
+		Session: s, Lang: lang, T: t, Numbers: numbers, Recordings: a.listUserRecordings(numbers), Directory: directory,
 		Limit: a.userLimit(r.Context(), s.UserID), HasOnlineSource: hasOnlineSource,
 		Message: r.URL.Query().Get("message"),
 	})
@@ -1812,6 +1836,13 @@ func main() {
 	if err := a.ensureRadioCatalog(ctx); err != nil {
 		log.Printf("Radio Garden catalog initialization: %v", err)
 	}
+	sipSrv, err := a.startSIPServer(ctx)
+	if err != nil {
+		log.Fatalf("sipgo server start: %v", err)
+	}
+	defer sipSrv.close()
+	a.sipSrv = sipSrv
+
 	radioListener, err := net.Listen("tcp", cfg.RadioAudioListen)
 	if err != nil {
 		log.Fatalf("radio AudioSocket listen: %v", err)
@@ -1839,6 +1870,8 @@ func main() {
 	mux.HandleFunc("GET /numbers/{id}/openwrt", a.withSession(a.openWrtPage))
 	mux.HandleFunc("POST /numbers/{id}/openwrt/download", a.postOnly(a.openWrtDownload))
 	mux.HandleFunc("POST /calls", a.postOnly(a.callNumber))
+	mux.HandleFunc("GET /recordings/{number}/{file}", a.withSession(a.serveRecording))
+	mux.HandleFunc("POST /recordings/{number}/{file}/delete", a.postOnly(a.deleteRecording))
 	mux.HandleFunc("GET /radios", a.withSession(a.radiosPage))
 	mux.HandleFunc("GET /api/radios", a.withSession(a.radiosAPI))
 	mux.HandleFunc("GET /admin", a.withSession(a.admin))

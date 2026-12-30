@@ -12,6 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 COPY --from=build /out/voip-api /app/voip-api
 COPY templates /app/templates
+RUN mkdir -p /data/recordings && chown -R 65532:65532 /data/recordings
 USER 65532:65532
-EXPOSE 8080 9019
+EXPOSE 8080 9019 5060/udp
 ENTRYPOINT ["/app/voip-api"]

@@ -9,6 +9,8 @@ RUN curl -fsSLO "https://downloads.asterisk.org/pub/telephony/asterisk/releases/
     && tar -xzf "asterisk-${ASTERISK_VERSION}.tar.gz" \
     && cd "asterisk-${ASTERISK_VERSION}" \
     && ./configure --with-jansson-bundled=no \
+    && make menuselect.makeopts \
+    && menuselect/menuselect --disable BUILD_NATIVE menuselect.makeopts \
     && make -j"$(nproc)" \
     && mkdir -p /out \
     && make install DESTDIR=/out \

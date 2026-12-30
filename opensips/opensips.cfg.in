@@ -137,7 +137,7 @@ route {
         # Asterisk is an internal application server on a fixed Docker address.
         # It is allowed to originate click-to-call legs without SIP Digest. No
         # host port exposes Asterisk itself, and only this source IP is trusted.
-        if ($si == "${VOIP_ASTERISK_IP}") {
+        if ($si == "${VOIP_ASTERISK_IP}" || $si == "${VOIP_API_IP}") {
             $avp(media_app) = 2;
         } else {
             if (!proxy_authorize("${VOIP_SIP_DOMAIN}", "subscriber")) {
@@ -160,10 +160,10 @@ route {
         record_route();
     }
 
-    # Internal application-service test extensions, only from public clients.
-    if ($rU =~ "^60[0-9]$" && $si != "${VOIP_ASTERISK_IP}") {
+    # Internal application-service test extensions (served by voip-api via sipgo), only from public clients.
+    if ($rU =~ "^60[0-9]$" && $si != "${VOIP_ASTERISK_IP}" && $si != "${VOIP_API_IP}") {
         $avp(media_app) = 1;
-        $du = "sip:asterisk:5060";
+        $du = "sip:voip-api:5060";
         if (has_body("application/sdp"))
             rtpengine_manage("replace-origin replace-session-connection direction=external direction=internal");
         route(RELAY);

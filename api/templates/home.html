@@ -37,6 +37,35 @@
       <tr><td><code>601</code></td><td>{{index .T "test_tone"}}</td></tr>
       <tr><td><code>602</code></td><td>{{index .T "test_dtmf"}}</td></tr>
       <tr><td><code>603</code></td><td><strong>{{index .T "test_radio"}}</strong><br><small class="muted">{{index .T "test_radio_help"}}</small><br><a href="/radios">{{index .T "radio_list"}}</a></td></tr>
+      <tr><td><code>604</code></td><td>{{index .T "test_milliwatt"}}</td></tr>
+      <tr><td><code>605</code></td><td>{{index .T "test_record"}}</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>{{index .T "recordings_title"}}</h2>
+<div class="card">
+  <p class="muted">{{index .T "recordings_help"}}</p>
+  <table>
+    <thead><tr><th>{{index .T "number"}}</th><th>{{index .T "date"}}</th><th>{{index .T "codec"}}</th><th>{{index .T "size"}}</th><th>{{index .T "audio"}}</th><th>{{index .T "actions"}}</th></tr></thead>
+    <tbody>
+    {{range .Recordings}}
+      <tr>
+        <td><code>{{.Number}}</code></td>
+        <td>{{.CreatedAt}}</td>
+        <td><code>{{.Codec}}</code></td>
+        <td>{{.SizeKB}}</td>
+        <td><audio controls preload="none" src="/recordings/{{.Number}}/{{.Filename}}"></audio></td>
+        <td>
+          <div class="actions">
+            <a class="button" href="/recordings/{{.Number}}/{{.Filename}}?download=1">{{index $root.T "download"}}</a>
+            <form method="post" action="/recordings/{{.Number}}/{{.Filename}}/delete"><button class="danger">{{index $root.T "delete"}}</button></form>
+          </div>
+        </td>
+      </tr>
+    {{else}}
+      <tr><td colspan="6">{{index .T "no_recordings"}}</td></tr>
+    {{end}}
     </tbody>
   </table>
 </div>
