@@ -175,6 +175,12 @@ route {
         exit;
     }
 
+    # Internal originators (voip-api / asterisk) may address OpenSIPS by its
+    # internal IP; normalize Request-URI domain so usrloc (use_domain=1) matches.
+    if ($avp(media_app) == 2 && $rd != "${VOIP_SIP_DOMAIN}") {
+        $rd = "${VOIP_SIP_DOMAIN}";
+    }
+
     if (!lookup("location")) {
         send_reply(480, "Temporarily Unavailable");
         exit;

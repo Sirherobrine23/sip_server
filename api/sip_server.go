@@ -544,7 +544,7 @@ doneRecord:
 // originateTestCallViaSIP initiates an outbound SIP INVITE from 600 ("VoIP Test")
 // through OpenSIPS to the user's phone, and runs Echo once answered.
 func (s *sipAppServer) originateTestCallViaSIP(number string) error {
-	osHost, osPortStr, err := net.SplitHostPort(s.app.cfg.OpenSIPSInternal)
+	_, osPortStr, err := net.SplitHostPort(s.app.cfg.OpenSIPSInternal)
 	if err != nil {
 		return fmt.Errorf("invalid VOIP_OPENSIPS_INTERNAL_ADDR: %w", err)
 	}
@@ -558,9 +558,11 @@ func (s *sipAppServer) originateTestCallViaSIP(number string) error {
 		return fmt.Errorf("allocate RTP port: %w", err)
 	}
 
+	// OpenSIPS advertises sip.sirherobrine23.com.br as its Docker alias on
+	// sh23_services (10.4.0.21) and uses usrloc with use_domain=1.
 	recipient := sip.Uri{
 		User: number,
-		Host: osHost,
+		Host: s.app.cfg.SIPDomain,
 		Port: osPort,
 	}
 	offerSDP := buildSDPOffer(s.advertiseIP, rtpSess.localPort)
